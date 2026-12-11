@@ -60,6 +60,7 @@ export {
 } from './scale'
 export { generatePaletteV2, generateDarkPalette } from './v2'
 export { generatePalette, resolveEngineVersion } from './palette'
+export { generateRandomPaletteConfig, type RandomPaletteOptions, type RandomPaletteResult } from './random'
 
 export {
   colorForSelection,

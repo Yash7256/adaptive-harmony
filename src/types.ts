@@ -13,6 +13,7 @@ export type HarmonyMode =
   | 'complementary'
   | 'triadic'
   | 'split-complementary'
+  | 'tetradic'
   | 'monochrome'
 export type Visibility = 'private' | 'public' | 'unlisted'
 export type NeutralTint = 'warm' | 'cool' | 'neutral'
@@ -30,7 +31,7 @@ export interface HsvValues {
 
 export interface PaletteConfig {
   schemaVersion: 1
-  /** Absent means a legacy v1 project. New projects set this to 2. */
+  /** Absent defaults to v2; explicitly versioned v1 projects remain on v1. */
   engineVersion?: EngineVersion
   baseColors: { primary: string; secondary: string | null; accent: string | null }
   harmonyMode: HarmonyMode

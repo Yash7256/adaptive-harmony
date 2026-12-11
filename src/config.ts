@@ -10,6 +10,7 @@ const HARMONY_MODES: HarmonyMode[] = [
   'analogous',
   'triadic',
   'split-complementary',
+  'tetradic',
   'monochrome',
 ]
 const NEUTRAL_TINTS: NeutralTint[] = ['warm', 'cool', 'neutral']
