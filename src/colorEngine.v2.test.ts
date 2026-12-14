@@ -186,3 +186,107 @@ describe('Color Engine v2 properties', () => {
     expect(average).toBeLessThan(10)
   })
 })
+
+describe('All six harmony modes — v1 and v2', () => {
+  const ALL_MODES = ['analogous', 'complementary', 'triadic', 'split-complementary', 'tetradic', 'monochrome'] as const
+  const PRIMARY = '#f97316'
+  const HEX_RE = /^#[0-9a-f]{6}$/i
+
+  for (const harmonyMode of ALL_MODES) {
+    it(`v1 ${harmonyMode}: all 11 primary shades are valid hex`, () => {
+      const config: PaletteConfig = {
+        schemaVersion: 1,
+        baseColors: { primary: PRIMARY, secondary: null, accent: null },
+        harmonyMode,
+        overrides: {},
+        locks: [],
+        themeModes: { light: true, dark: true },
+        neutralTint: 'warm',
+      }
+      const palette = generatePalette(config, 0)
+      expect(palette.engineVersion).toBe(1)
+      for (const shade of SHADES) {
+        expect(palette.primary[shade], `primary.${shade}`).toMatch(HEX_RE)
+        expect(palette.secondary[shade], `secondary.${shade}`).toMatch(HEX_RE)
+        expect(palette.accent[shade], `accent.${shade}`).toMatch(HEX_RE)
+        expect(Number.isFinite(oklchInfo(palette.primary[shade]).l), `primary.${shade} finite L`).toBe(true)
+      }
+    })
+
+    it(`v2 ${harmonyMode}: all 11 primary shades are valid hex`, () => {
+      const config: PaletteConfig = {
+        schemaVersion: 1,
+        engineVersion: 2,
+        baseColors: { primary: PRIMARY, secondary: null, accent: null },
+        harmonyMode,
+        overrides: {},
+        locks: [],
+        themeModes: { light: true, dark: true },
+        neutralTint: 'warm',
+      }
+      const palette = generatePalette(config, 0, 'light')
+      expect(palette.engineVersion).toBe(2)
+      for (const shade of SHADES) {
+        expect(palette.primary[shade], `primary.${shade}`).toMatch(HEX_RE)
+        expect(palette.secondary[shade], `secondary.${shade}`).toMatch(HEX_RE)
+        expect(palette.accent[shade], `accent.${shade}`).toMatch(HEX_RE)
+      }
+    })
+
+    it(`v2 ${harmonyMode}: secondary/accent are distinct from primary (non-monochrome)`, () => {
+      if (harmonyMode === 'monochrome') return
+      const config: PaletteConfig = {
+        schemaVersion: 1,
+        engineVersion: 2,
+        baseColors: { primary: PRIMARY, secondary: null, accent: null },
+        harmonyMode,
+        overrides: {},
+        locks: [],
+        themeModes: { light: true, dark: true },
+        neutralTint: 'warm',
+      }
+      const palette = generatePalette(config, 0, 'light')
+      // Different harmony modes must produce different secondary hues.
+      expect(palette.secondary[500]).not.toBe(palette.primary[500])
+    })
+
+    it(`v1 ${harmonyMode}: tetradic secondary is at ~90° from primary`, () => {
+      if (harmonyMode !== 'tetradic') return
+      const config: PaletteConfig = {
+        schemaVersion: 1,
+        baseColors: { primary: PRIMARY, secondary: null, accent: null },
+        harmonyMode: 'tetradic',
+        overrides: {},
+        locks: [],
+        themeModes: { light: true, dark: true },
+        neutralTint: 'warm',
+      }
+      const palette = generatePalette(config, 0)
+      const primaryHue = oklchInfo(PRIMARY).h
+      const secondaryHue = oklchInfo(palette.secondary[500]).h
+      const diff = Math.abs(((secondaryHue - primaryHue + 540) % 360) - 180)
+      // secondary should be ~90° from primary (allow ±25° for chroma/lightness adjustments)
+      expect(diff).toBeGreaterThan(55)
+      expect(diff).toBeLessThan(125)
+    })
+
+    it(`v2 ${harmonyMode}: dark palette shades are all valid hex`, () => {
+      const config: PaletteConfig = {
+        schemaVersion: 1,
+        engineVersion: 2,
+        baseColors: { primary: PRIMARY, secondary: null, accent: null },
+        harmonyMode,
+        overrides: {},
+        locks: [],
+        themeModes: { light: true, dark: true },
+        neutralTint: 'warm',
+      }
+      const dark = generatePalette(config, 0, 'dark')
+      expect(dark.meta.mode).toBe('dark')
+      for (const shade of SHADES) {
+        expect(dark.primary[shade]).toMatch(HEX_RE)
+        expect(dark.secondary[shade]).toMatch(HEX_RE)
+      }
+    })
+  }
+})

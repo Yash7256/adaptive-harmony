@@ -13,7 +13,7 @@ for (const color of ['#ffff00', '#0000ff', '#000000', '#ffffff', '#808080', '#ff
   const normalized = normalizeColor(color)
   if (normalized && !colors.includes(normalized)) colors.push(normalized)
 }
-const harmonies: HarmonyMode[] = ['analogous', 'complementary', 'triadic', 'split-complementary', 'monochrome']
+const harmonies: HarmonyMode[] = ['analogous', 'complementary', 'triadic', 'split-complementary', 'tetradic', 'monochrome']
 const tints: NeutralTint[] = ['warm', 'cool', 'neutral']
 
 function legacyColors(config: PaletteConfig, seed: number) {

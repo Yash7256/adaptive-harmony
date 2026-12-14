@@ -20,6 +20,20 @@ describe('shared config schema', () => {
     expect(parseConfig(frontendConfig).baseColors.primary).toBe('#f97316')
   })
 
+  it('accepts all six harmony modes', () => {
+    const modes = ['analogous', 'complementary', 'triadic', 'split-complementary', 'tetradic', 'monochrome'] as const
+    for (const harmonyMode of modes) {
+      const result = validateConfig({ ...frontendConfig, harmonyMode })
+      expect(result.valid, `expected ${harmonyMode} to be valid`).toBe(true)
+    }
+  })
+
+  it('rejects an unknown harmony mode', () => {
+    const result = validateConfig({ ...frontendConfig, harmonyMode: 'rainbow' })
+    expect(result.valid).toBe(false)
+    if (!result.valid) expect(result.errors.join(' ')).toContain('harmonyMode')
+  })
+
   it('continues to accept legacy role config during the compatibility window', () => {
     const legacyConfig = Object.fromEntries(
       Object.entries(frontendConfig).filter(([key]) => key !== 'engineVersion' && key !== 'extensions'),
