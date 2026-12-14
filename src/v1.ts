@@ -36,8 +36,7 @@ const HARMONY_SHIFTS: Record<HarmonyMode, { secondary: number; accent: number }>
   complementary: { secondary: 180, accent: 24 },
   triadic: { secondary: 120, accent: 240 },
   'split-complementary': { secondary: 150, accent: 210 },
-  // tetradic was introduced with v2; this v1 fallback uses the same 90°/180°
-  // offsets as the v2 definition so v1→v2 upgrades keep the same hue intent.
+  // Tetradic uses the shared 90°/180° offsets in both engine versions.
   tetradic: { secondary: 90, accent: 180 },
   monochrome: { secondary: 0, accent: 0 },
 }

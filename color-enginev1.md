@@ -39,7 +39,7 @@ There is no network call, no model, and no randomness. The optional `seed` only 
 | `SemanticRole` | `semantic.success \| semantic.warning \| semantic.error \| semantic.info` |
 | `ColorRole` | `ScaleRole \| SemanticRole` |
 | `TrackRole` | `ScaleRole \| 'semantic'` |
-| `HarmonyMode` | `analogous \| complementary \| triadic \| split-complementary \| monochrome` |
+| `HarmonyMode` | `analogous \| complementary \| triadic \| split-complementary \| tetradic \| monochrome` |
 | `Visibility` | `private \| public \| unlisted` |
 | `NeutralTint` | `warm \| cool \| neutral` |
 | `ColorFormat` | `hex \| rgb \| hsl \| oklch` |
@@ -144,6 +144,7 @@ const HARMONY_SHIFTS = {
   complementary: { secondary: +180, accent: +24 },
   triadic: { secondary: +120, accent: +240 },
   'split-complementary': { secondary: +150, accent: +210 },
+  tetradic: { secondary: +90, accent: +180 },
   monochrome: { secondary: 0, accent: 0 },
 }
 ```

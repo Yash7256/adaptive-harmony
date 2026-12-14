@@ -35,4 +35,34 @@ describe('generateRandomPaletteConfig', () => {
     const second = generateRandomPaletteConfig({ seed: 77, history: [first] })
     expect(second.config.baseColors.primary).not.toBe(first.baseColors.primary)
   })
+
+  it('covers all six harmony modes across a reasonable seed range', () => {
+    // 60 seeds is enough to statistically hit all 6 modes (1/6 each, ~99.9% probability).
+    const seen = new Set<string>()
+    for (let i = 0; i < 60; i++) {
+      seen.add(generateRandomPaletteConfig({ seed: 2000 + i }).config.harmonyMode)
+    }
+    const ALL_MODES = ['analogous', 'complementary', 'triadic', 'split-complementary', 'tetradic', 'monochrome']
+    for (const mode of ALL_MODES) {
+      expect(seen.has(mode), `random generation should eventually produce ${mode}`).toBe(true)
+    }
+  }, 60_000)
+
+  it('tetradic random configs generate valid palettes', () => {
+    // Scan up to 60 seeds; tetradic appears ~1-in-6 so expect at least one hit.
+    const HEX_RE = /^#[0-9a-f]{6}$/i
+    let found = 0
+    for (let i = 0; i < 60 && found < 2; i++) {
+      const result = generateRandomPaletteConfig({ seed: 3000 + i })
+      if (result.config.harmonyMode !== 'tetradic') continue
+      found++
+      const palette = generatePalette(result.config, 0, 'light')
+      expect(palette.engineVersion).toBe(2)
+      for (const shade of [50, 500, 950] as const) {
+        expect(palette.primary[shade]).toMatch(HEX_RE)
+        expect(palette.secondary[shade]).toMatch(HEX_RE)
+      }
+    }
+    expect(found, 'should find at least one tetradic config in 60 seeds').toBeGreaterThanOrEqual(1)
+  })
 })
