@@ -40,6 +40,8 @@ describe('engine exports', () => {
     const theme = exportTailwindV4(generatePalette(config))
     expect(theme).toContain('@theme {')
     expect(theme).toContain('--color-primary-600: oklch(')
+    expect(theme).toContain('@supports (color: color(display-p3 1 1 1))')
+    expect(theme).toMatch(/--color-primary-600: color\(display-p3 /)
   })
 
   it('writes DTCG JSON tokens', () => {
