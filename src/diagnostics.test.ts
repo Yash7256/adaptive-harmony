@@ -42,6 +42,13 @@ describe('shared palette diagnostics', () => {
     expect(pairs).toEqual(before)
   })
 
+  it('measures disabled controls without presenting a WCAG pass requirement', () => {
+    const [result] = diagnoseContrastPairs([
+      { id: 'disabled', theme: 'dark', foregroundToken: null, foregroundLiteral: 'Literal #777777', foreground: '#777777', backgroundToken: 'tokens.surface', background: '#ffffff', requirement: 'inactive-component' },
+    ])
+    expect(result).toMatchObject({ status: 'not-applicable', threshold: null, value: expect.any(Number), foregroundToken: null, foregroundLiteral: 'Literal #777777' })
+  })
+
   it('compares every semantic pair and reports missing values explicitly', () => {
     const distinct = { success: '#008000', warning: '#ffcc00', error: '#cc0000', info: '#0066cc' }
     expect(diagnoseSemanticDistinction(distinct)).toHaveLength(6)
@@ -53,6 +60,20 @@ describe('shared palette diagnostics', () => {
     expect(distinct).toEqual({ success: '#008000', warning: '#ffcc00', error: '#cc0000', info: '#0066cc' })
   })
 
+  it('keeps semantic distinction separate from light/dark foreground contrast', () => {
+    const colors = { success: '#008000', warning: '#ffcc00', error: '#777777', info: '#0066cc' }
+    const lightSemantics = diagnoseSemanticDistinction(colors, 'light')
+    const darkSemantics = diagnoseSemanticDistinction(colors, 'dark')
+    expect(lightSemantics.every(({ theme }) => theme === 'light')).toBe(true)
+    expect(darkSemantics.every(({ theme }) => theme === 'dark')).toBe(true)
+    const [contrast] = diagnoseContrastPairs([
+      { id: 'error-on-light', theme: 'light', foregroundToken: 'semantic.error', foreground: colors.error, backgroundToken: 'tokens.surface', background: '#ffffff', requirement: 'aa-normal-text' },
+      { id: 'error-on-dark', theme: 'dark', foregroundToken: 'semantic.error', foreground: colors.error, backgroundToken: 'tokens.surface', background: '#111111', requirement: 'aa-normal-text' },
+    ])
+    expect(lightSemantics.find(({ first, second }) => first === 'success' && second === 'error')?.status).toBe('pass')
+    expect(contrast.status).toBe('fail')
+  })
+
   it('uses deterministic Machado severity 1.0 simulations for all three deficiencies', () => {
     const source = '#e74c3c'
     const values = (['protanopia', 'deuteranopia', 'tritanopia'] as const).map((type) => simulateColorVision(source, type))
@@ -60,15 +81,19 @@ describe('shared palette diagnostics', () => {
     expect(new Set(values).size).toBe(3)
     expect(source).toBe('#e74c3c')
     for (const deficiency of ['protanopia', 'deuteranopia', 'tritanopia'] as const) {
-      const [result] = diagnoseColorVisionPairs([
-        { firstToken: 'semantic.success', firstColor: '#008000', secondToken: 'semantic.error', secondColor: '#cc0000' },
-      ], deficiency)
+      const input = [
+        { theme: 'light', firstToken: 'semantic.success', firstColor: '#008000', secondToken: 'semantic.error', secondColor: '#cc0000' },
+      ] as const
+      const before = structuredClone(input)
+      const [result] = diagnoseColorVisionPairs(input, deficiency)
       expect(result.deficiency).toBe(deficiency)
+      expect(result.theme).toBe('light')
       expect(result.deltaE).toBeGreaterThanOrEqual(0)
+      expect(input).toEqual(before)
     }
     expect(simulateColorVision('color(display-p3 1 0 0)', 'tritanopia')).toMatch(/^#[0-9a-f]{6}$/i)
     expect(diagnoseColorVisionPairs([
-      { firstToken: 'a', firstColor: 'invalid', secondToken: 'b', secondColor: '#ffffff' },
+      { theme: 'dark', firstToken: 'a', firstColor: 'invalid', secondToken: 'b', secondColor: '#ffffff' },
     ], 'tritanopia')[0].status).toBe('invalid')
   })
 })

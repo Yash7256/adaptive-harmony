@@ -3,15 +3,17 @@ import { convertColorSpace, deltaEOkLab, parseColor } from './gamut'
 import { contrastValue } from './contrast'
 import type { PaletteMode, SemanticName } from './types'
 
-export type ContrastRequirement = 'aa-normal-text' | 'aa-large-text' | 'aaa-normal-text' | 'aaa-large-text' | 'non-text'
-export type DiagnosticStatus = 'pass' | 'warning' | 'fail' | 'invalid'
+export type ContrastRequirement = 'aa-normal-text' | 'aa-large-text' | 'aaa-normal-text' | 'aaa-large-text' | 'non-text' | 'inactive-component'
+export type DiagnosticStatus = 'pass' | 'warning' | 'fail' | 'invalid' | 'not-applicable'
 
 export interface ContrastPairInput {
   id: string
   theme: PaletteMode
-  foregroundToken: string
+  foregroundToken: string | null
+  foregroundLiteral?: string
   foreground: string | null | undefined
-  backgroundToken: string
+  backgroundToken: string | null
+  backgroundLiteral?: string
   background: string | null | undefined
   requirement: ContrastRequirement
 }
@@ -19,14 +21,16 @@ export interface ContrastPairInput {
 export interface ContrastDiagnostic {
   id: string
   theme: PaletteMode
-  foregroundToken: string
+  foregroundToken: string | null
+  foregroundLiteral?: string
   foreground: string | null
-  backgroundToken: string
+  backgroundToken: string | null
+  backgroundLiteral?: string
   background: string | null
   requirement: ContrastRequirement
   mode: 'wcag'
   value: number | null
-  threshold: number
+  threshold: number | null
   status: DiagnosticStatus
   explanation: string
 }
@@ -42,7 +46,7 @@ const CONTRAST_THRESHOLDS: Record<ContrastRequirement, number> = {
 /** Evaluates explicit foreground/background pairs without changing palette values. */
 export function diagnoseContrastPairs(pairs: readonly ContrastPairInput[]): ContrastDiagnostic[] {
   return pairs.map((pair) => {
-    const threshold = CONTRAST_THRESHOLDS[pair.requirement]
+    const threshold = pair.requirement === 'inactive-component' ? null : CONTRAST_THRESHOLDS[pair.requirement]
     const foreground = pair.foreground && parseColor(pair.foreground) ? pair.foreground : null
     const background = pair.background && parseColor(pair.background) ? pair.background : null
     const mode = 'wcag' as const
@@ -63,6 +67,9 @@ export function diagnoseContrastPairs(pairs: readonly ContrastPairInput[]): Cont
       }
     }
     const value = contrastValue(foreground, background, mode)
+    if (threshold === null) {
+      return { ...pair, foreground, background, mode, value, threshold, status: 'not-applicable', explanation: 'Inactive controls are exempt from WCAG contrast minimums; the rendered pair is measured for reference.' }
+    }
     return {
       ...pair,
       foreground,
@@ -79,6 +86,7 @@ export function diagnoseContrastPairs(pairs: readonly ContrastPairInput[]): Cont
 }
 
 export interface SemanticDistinctionDiagnostic {
+  theme: PaletteMode | null
   first: SemanticName
   second: SemanticName
   firstColor: string | null
@@ -96,6 +104,7 @@ const SEMANTIC_LOW_SEPARATION_THRESHOLD = 0.045
 /** Pairwise OKLab semantic distinction heuristic. It is not an accessibility conformance test. */
 export function diagnoseSemanticDistinction(
   colors: Partial<Record<SemanticName, string | null | undefined>>,
+  theme?: PaletteMode,
 ): SemanticDistinctionDiagnostic[] {
   const results: SemanticDistinctionDiagnostic[] = []
   for (let left = 0; left < SEMANTICS.length; left += 1) {
@@ -107,7 +116,7 @@ export function diagnoseSemanticDistinction(
       const firstColor = firstValue && parseColor(firstValue) ? firstValue : null
       const secondColor = secondValue && parseColor(secondValue) ? secondValue : null
       if (!firstColor || !secondColor) {
-        results.push({ first, second, firstColor, secondColor, deltaE: null, warningThreshold: SEMANTIC_WARNING_THRESHOLD, status: 'invalid', explanation: 'One or both semantic colors are missing or invalid.' })
+        results.push({ theme: theme ?? null, first, second, firstColor, secondColor, deltaE: null, warningThreshold: SEMANTIC_WARNING_THRESHOLD, status: 'invalid', explanation: 'One or both semantic colors are missing or invalid.' })
         continue
       }
       const deltaE = deltaEOkLab(firstColor, secondColor)
@@ -117,7 +126,7 @@ export function diagnoseSemanticDistinction(
           ? 'warning'
           : 'pass'
       results.push({
-        first, second, firstColor, secondColor, deltaE,
+        theme: theme ?? null, first, second, firstColor, secondColor, deltaE,
         warningThreshold: SEMANTIC_WARNING_THRESHOLD,
         status,
         explanation: status === 'pass'
@@ -168,6 +177,7 @@ export function simulateColorVision(color: string, deficiency: ColorVisionDefici
 }
 
 export interface ColorVisionPairInput {
+  theme: PaletteMode
   firstToken: string
   firstColor: string
   secondToken: string
@@ -175,6 +185,7 @@ export interface ColorVisionPairInput {
 }
 
 export interface ColorVisionDiagnostic {
+  theme: PaletteMode
   deficiency: ColorVisionDeficiency
   firstToken: string
   secondToken: string
@@ -199,6 +210,7 @@ export function diagnoseColorVisionPairs(
     const secondOriginal = parseColor(pair.secondColor) ? pair.secondColor : null
     if (!firstOriginal || !secondOriginal) {
       return {
+        theme: pair.theme,
         deficiency,
         firstToken: pair.firstToken,
         secondToken: pair.secondToken,
@@ -217,6 +229,7 @@ export function diagnoseColorVisionPairs(
     const deltaE = deltaEOkLab(firstSimulated, secondSimulated)
     const status = deltaE < warningThreshold / 2 ? 'fail' : deltaE < warningThreshold ? 'warning' : 'pass'
     return {
+      theme: pair.theme,
       deficiency,
       firstToken: pair.firstToken,
       secondToken: pair.secondToken,
