@@ -81,6 +81,8 @@ export interface OklchValues {
   h: number
 }
 
+export type ColorSpace = 'srgb' | 'display-p3' | 'oklch'
+
 /**
  * Reads OKLCH values and gives achromatic colors a usable hue. Culori reports
  * undefined/NaN hue for grays; v2 keeps the fallback hue so hue math never
@@ -103,6 +105,40 @@ export function isInGamut(color: Color | string): boolean {
   } catch {
     return false
   }
+}
+
+/** Independently checks a color against the Display P3 gamut. */
+export function isInP3Gamut(color: Color | string): boolean {
+  try {
+    return p3InGamut(typeof color === 'string' ? parse(color) ?? color : color)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Converts between explicit color spaces through OKLCH. Conversions to RGB
+ * use the engine's deterministic chroma fitting; P3 output does not pass
+ * through sRGB. Returns null for invalid input or a source-space mismatch.
+ */
+export function convertColorSpace(value: string, source: ColorSpace, destination: ColorSpace): string | null {
+  const parsed = parse(value.trim())
+  if (!parsed) return null
+  if (source === 'display-p3' && parsed.mode !== 'p3') return null
+  if (source === 'oklch' && parsed.mode !== 'oklch') return null
+  if (source === 'srgb' && (parsed.mode === 'p3' || parsed.mode === 'oklch')) return null
+
+  const color = toOklch(parsed) as Oklch | undefined
+  if (!color || !Number.isFinite(color.l) || !Number.isFinite(color.c)) return null
+  const hue = Number.isFinite(color.h) ? color.h : 0
+  if (destination === 'srgb') return hexFromOklch(color.l, color.c, hue)
+  if (destination === 'display-p3') return p3FromOklch(color.l, color.c, hue)
+
+  const round = (number: number, digits: number) => {
+    const factor = 10 ** digits
+    return Math.round(number * factor) / factor
+  }
+  return `oklch(${round(color.l, 4)} ${round(color.c, 4)} ${round(hue, 1)})`
 }
 
 /** Largest in-gamut chroma for a fixed OKLCH lightness and hue. */

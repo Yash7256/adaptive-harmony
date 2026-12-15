@@ -31,6 +31,7 @@ Use `upgradeToV2()` in the palette store to opt a legacy project into v2. The bu
 | `semantic.ts` | Semantic hues, primary nudges, protan/deutan checks |
 | `neutral.ts` | Neutral base derivation with a `0.012–0.02` chroma floor |
 | `contrast.ts` | `wcagRatio()`, `apca()`, `solveLightness()` |
+| `diagnostics.ts` | Typed WCAG pair checks, semantic separation, and color-vision simulation |
 | `dark.ts` | Dark-mode lightness map and surfaces |
 | `v1.ts` | Frozen v1 implementation |
 | `v2.ts` | v2 palette assembly |
@@ -55,6 +56,24 @@ Use `upgradeToV2()` in the palette store to opt a legacy project into v2. The bu
 - **Hue drift:** light shades drift warmer by up to `+7°`; dark shades drift cooler.
 - **Semantics:** success/warning/error/info nudge toward the primary hue, move away near red/green conflicts, and are checked under protan/deutan simulation.
 - **Dark mode:** separate lightness map, `L ≈ 0.18` background, 15% chroma reduction, lighter elevated surfaces, and a fresh contrast solve. Dark targets apply to the light end of each scale (`50 ≥ 4.5:1`, `100 ≥ 3:1` against the dark background); the anchor still wins if it occupies one of those steps.
+- **Harmony derivation:** `HARMONY_SHIFTS` documents secondary/accent hue deltas for the six modes; seeded rotation is applied to role hues while the configured primary remains the anchor. Achromatic primaries use a stable fallback hue.
+- **Contrast diagnostics:** `diagnoseContrastPairs()` evaluates explicit UI pairs with WCAG 2.1 thresholds: AA normal text 4.5:1, AA large text 3:1, AAA normal text 7:1, AAA large text 4.5:1, and non-text components 3:1. Missing or invalid colors return `invalid`; diagnostics never alter palette values.
+- **Semantic distinction:** `diagnoseSemanticDistinction()` reports all six pairwise semantic OKLab distances. A distance below 0.09 is a warning, below 0.045 is a stronger warning state; these are product heuristics, not accessibility thresholds or certification.
+- **Color-vision simulation:** `simulateColorVision()` applies the full-severity Machado, Oliveira & Fernandes matrices to linear-light sRGB and encodes the result back to sRGB. The simulation is diagnostic only and does not replace canonical palette colors. Reference: [Machado et al. (2009)](https://profs.ic.uff.br/~laffernandes/content/publications/journal/2009_tvcg_15%286%29/machado_oliveira_fernandes-tvcg-15%286%29-2009-corrected.pdf).
+- **Color spaces:** `convertColorSpace()` requires explicit source and destination identities (`srgb`, `display-p3`, or `oklch`). P3 output is converted directly from OKLCH without passing through sRGB; conversion to sRGB uses the engine's deterministic chroma fitting. `isInGamut()` and `isInP3Gamut()` test the destinations separately. CSS export retains sRGB fallback values and uses P3-specific values inside the Display P3 feature query.
+
+V2 hue offsets in degrees (secondary / accent):
+
+| Harmony | Offsets |
+| --- | --- |
+| Analogous | +30 / −30 |
+| Complementary | +180 / +24 |
+| Triadic | +120 / +240 |
+| Split-complementary | +150 / +210 |
+| Tetradic | +90 / +180 |
+| Monochrome | 0 / 0 |
+
+The seeded hue rotation is `seed × 37°` for secondary and the inverse for accent. Neutral rotation is intentionally reduced. Scale colors are generated in OKLCH with explicit sRGB or P3 gamut fitting; 8-bit HEX near black needs a larger minimum OKLCH lightness interval to remain strictly monotonic after quantization.
 
 ---
 

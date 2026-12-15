@@ -8,10 +8,12 @@ export {
 
 export {
   clamp,
+  convertColorSpace,
   deltaEOkLab,
   fitChroma,
   hexFromOklch,
   isInGamut,
+  isInP3Gamut,
   maxChroma,
   normalizeColor,
   normalizeHue,
@@ -23,6 +25,7 @@ export {
   parseColor,
   safeColor,
   shortestHueDistance,
+  type ColorSpace,
   type OklchValues,
 } from './gamut'
 
@@ -49,6 +52,20 @@ export {
 export { generatePaletteV1, deriveBasesV1, fromOklchValuesV1, toOklchValuesV1 } from './v1'
 export { HARMONY_SHIFTS, deriveBasesV2 } from './harmony'
 export { SEMANTIC_HUES, generateSemanticV2, semanticDeficiencyDeltaE } from './semantic'
+export {
+  diagnoseColorVisionPairs,
+  diagnoseContrastPairs,
+  diagnoseSemanticDistinction,
+  simulateColorVision,
+  type ColorVisionDeficiency,
+  type ColorVisionDiagnostic,
+  type ColorVisionPairInput,
+  type ContrastDiagnostic,
+  type ContrastPairInput,
+  type ContrastRequirement,
+  type DiagnosticStatus,
+  type SemanticDistinctionDiagnostic,
+} from './diagnostics'
 export { deriveNeutralV2 } from './neutral'
 export { DARK_BACKGROUND_LIGHTNESS, DARK_SHADE_LIGHTNESS, darkSurfaces } from './dark'
 export {

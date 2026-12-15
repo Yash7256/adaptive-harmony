@@ -3,7 +3,7 @@ import { deriveBasesV2 } from './harmony'
 import { deriveNeutralV2 } from './neutral'
 import { applyScaleOverrides, buildScale, LIGHT_SHADE_LIGHTNESS, scaleTextColors } from './scale'
 import { generateSemanticV2 } from './semantic'
-import { normalizeColor, oklchInfo, safeColor } from './gamut'
+import { normalizeColor, oklchInfo, p3String, safeColor } from './gamut'
 import type { GeneratedPalette, PaletteConfig, PaletteMode, ScaleRole } from './types'
 import { SEMANTIC_NAMES, SHADES } from './types'
 
@@ -114,6 +114,19 @@ function generatePaletteV2Gamut(
   }
 }
 
+const displayP3Cache = new Map<string, string>()
+
+function displayP3Value(value: string): string {
+  if (value.startsWith('color(display-p3 ')) return value
+  const key = value.toLowerCase()
+  const cached = displayP3Cache.get(key)
+  if (cached) return cached
+  const converted = p3String(value) ?? value
+  if (displayP3Cache.size >= 128) displayP3Cache.clear()
+  displayP3Cache.set(key, converted)
+  return converted
+}
+
 export function generatePaletteV2(config: PaletteConfig, seed = 0, mode: PaletteMode = 'light'): GeneratedPalette {
   const palette = generatePaletteV2Gamut(config, seed, mode, 'srgb')
   const p3 = generatePaletteV2Gamut(config, seed, mode, 'p3')
@@ -121,13 +134,13 @@ export function generatePaletteV2(config: PaletteConfig, seed = 0, mode: Palette
 
   for (const role of ['primary', 'secondary', 'accent', 'neutral'] as const) {
     for (const shade of SHADES) {
-      wideGamut[`--${role}-${shade}`] = p3[role][shade]
-      wideGamut[`--text-on-${role}-${shade}`] = p3.textOn[role][shade]
+      wideGamut[`--${role}-${shade}`] = displayP3Value(p3[role][shade])
+      wideGamut[`--text-on-${role}-${shade}`] = displayP3Value(p3.textOn[role][shade])
     }
   }
-  for (const name of SEMANTIC_NAMES) wideGamut[`--semantic-${name}`] = p3.semantic[name]
-  wideGamut['--background'] = p3.meta.background
-  wideGamut['--surface'] = p3.meta.surface
+  for (const name of SEMANTIC_NAMES) wideGamut[`--semantic-${name}`] = p3String(p3.semantic[name]) ?? p3.semantic[name]
+  wideGamut['--background'] = p3String(p3.meta.background) ?? p3.meta.background
+  wideGamut['--surface'] = p3String(p3.meta.surface) ?? p3.meta.surface
 
   return { ...palette, wideGamut }
 }

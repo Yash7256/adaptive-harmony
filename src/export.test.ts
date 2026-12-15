@@ -30,6 +30,10 @@ describe('engine exports', () => {
     expect(css).toContain(`--primary-50: ${palette.wideGamut?.['--primary-50']}`)
     expect(css).toContain('@supports (color: oklch(0 0 0))')
     expect(css).toContain('--primary-600: oklch(')
+    expect(palette.wideGamut?.['--semantic-success']).toMatch(/^color\(display-p3 /)
+    expect(palette.wideGamut?.['--background']).toMatch(/^color\(display-p3 /)
+    expect(palette.wideGamut?.['--surface']).toMatch(/^color\(display-p3 /)
+    expect(css).toContain(`--semantic-success: ${palette.wideGamut?.['--semantic-success']}`)
   })
 
   it('writes Tailwind v4 theme variables', () => {
@@ -50,5 +54,13 @@ describe('engine exports', () => {
     expect(variables.mode).toBe('Light')
     expect(variables.variables.some((variable) => variable.name === 'primary-600')).toBe(true)
     expect(exportPalette(palette, 'figma')).toContain('"variables"')
+  })
+
+  it('serializes explicit HEX shade overrides as actual Display P3 values', () => {
+    const palette = generatePalette({ ...config, overrides: { 'primary.700': '#123456' } })
+    expect(palette.primary[700]).toBe('#123456')
+    expect(palette.wideGamut?.['--primary-700']).toMatch(/^color\(display-p3 /)
+    expect(palette.wideGamut?.['--text-on-primary-700']).toMatch(/^color\(display-p3 /)
+    expect(exportCss(palette)).toContain(`--primary-700: ${palette.wideGamut?.['--primary-700']}`)
   })
 })
