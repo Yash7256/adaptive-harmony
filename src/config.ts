@@ -153,6 +153,15 @@ export function validateConfig(value: unknown): ConfigValidationResult {
   if (value['extensions'] !== undefined && !isObject(value['extensions'])) {
     errors.push('extensions must be an object when present')
   }
+  const extensions = isObject(value['extensions']) ? value['extensions'] : undefined
+  const extensionVersion = extensions?.['colorEngineVersion']
+  if (extensionVersion !== undefined && extensionVersion !== 1 && extensionVersion !== 2) {
+    errors.push('extensions.colorEngineVersion must be 1 or 2')
+  }
+  if ((value['engineVersion'] === 1 || value['engineVersion'] === 2) &&
+      (extensionVersion === 1 || extensionVersion === 2) && value['engineVersion'] !== extensionVersion) {
+    errors.push('engineVersion conflicts with extensions.colorEngineVersion')
+  }
   if (errors.length > 0) return { valid: false, errors }
 
   const base = baseColors as Record<string, string | null>

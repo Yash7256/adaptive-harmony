@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseConfig, validateConfig } from './config'
+import { resolveEngineVersion } from './palette'
 
 const frontendConfig = {
   schemaVersion: 1,
@@ -16,7 +17,7 @@ const frontendConfig = {
 describe('shared config schema', () => {
   it('accepts frontend v2 configs and normalizes hex values', () => {
     const result = validateConfig(frontendConfig)
-    expect(result.valid).toBe(true)
+    expect(result.valid, JSON.stringify(result)).toBe(true)
     expect(parseConfig(frontendConfig).baseColors.primary).toBe('#f97316')
   })
 
@@ -45,5 +46,27 @@ describe('shared config schema', () => {
         locks: ['success'],
       }).valid,
     ).toBe(true)
+  })
+
+  const { engineVersion: _topVersion, extensions: _extensions, ...legacyConfig } = frontendConfig
+  it.each([
+    [legacyConfig, 1],
+    [{ ...legacyConfig, engineVersion: 1 }, 1],
+    [{ ...legacyConfig, engineVersion: 2 }, 2],
+    [{ ...legacyConfig, extensions: { colorEngineVersion: 1 } }, 1],
+    [{ ...legacyConfig, extensions: { colorEngineVersion: 2 } }, 2],
+  ] as const)('accepts version config and resolves expected version', (config, expected) => {
+    const result = validateConfig(config)
+    expect(result.valid, JSON.stringify(result)).toBe(true)
+    if (result.valid) expect(resolveEngineVersion(result.config)).toBe(expected)
+  })
+
+  it.each([0, 3, '2', null])('rejects invalid extension engine version %s', (version) => {
+    expect(validateConfig({ ...frontendConfig, engineVersion: undefined, extensions: { colorEngineVersion: version } }).valid).toBe(false)
+  })
+
+  it('accepts matching versions and rejects conflicts', () => {
+    expect(validateConfig({ ...frontendConfig, engineVersion: 2, extensions: { colorEngineVersion: 2 } }).valid).toBe(true)
+    expect(validateConfig({ ...frontendConfig, engineVersion: 1, extensions: { colorEngineVersion: 2 } }).valid).toBe(false)
   })
 })
