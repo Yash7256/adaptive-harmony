@@ -37,7 +37,7 @@ describe('harmony mathematics', () => {
       const shifts = HARMONY_SHIFTS[mode]
       const monochrome = mode === 'monochrome'
 
-      for (const seed of [0, 1, 7]) {
+      for (const seed of [0, 1, 7, -1, 10]) {
         const rotation = seed * 37
         const v1 = deriveBasesV1(config(primary, mode, 1), seed)
         const v2 = deriveBasesV2(config(primary, mode, 2), seed)
