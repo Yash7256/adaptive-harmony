@@ -19,6 +19,7 @@ export const LIGHT_SHADE_LIGHTNESS: Record<Shade, number> = {
 
 const MIN_LIGHTNESS_STEP = 0.004
 const LIGHTNESS_FLOOR = 0.06
+const MAX_ADJACENT_CHROMA_DELTA = 0.12
 
 /** 8-bit HEX quantizes near-black OKLCH steps, so spacing grows near the floor. */
 function lightnessStep(reference: number): number {
@@ -72,6 +73,32 @@ function enforceMonotonic(lightness: Record<Shade, number>, increasesWithLightne
       LIGHTNESS_FLOOR,
       lightness[previous] - lightnessStep(lightness[previous]),
     )
+  }
+}
+
+/**
+ * Gamut capacity can change sharply between neighboring OKLCH lightnesses.
+ * Reduce the higher chroma in an adjacent pair so the generated ramp does
+ * not acquire isolated saturation spikes or sudden dull patches.
+ */
+function smoothAdjacentChroma(chroma: Record<Shade, number>, fixedShade: Shade | null): void {
+  for (let pass = 0; pass < SHADES.length; pass += 1) {
+    let changed = false
+    for (let index = 1; index < SHADES.length; index += 1) {
+      const previous = SHADES[index - 1]
+      const current = SHADES[index]
+      // The user-provided primary anchor remains exact; its immediate
+      // neighbors are not altered to match its chroma.
+      if (previous === fixedShade || current === fixedShade) continue
+      if (chroma[current] > chroma[previous] + MAX_ADJACENT_CHROMA_DELTA) {
+        chroma[current] = chroma[previous] + MAX_ADJACENT_CHROMA_DELTA
+        changed = true
+      } else if (chroma[previous] > chroma[current] + MAX_ADJACENT_CHROMA_DELTA) {
+        chroma[previous] = chroma[current] + MAX_ADJACENT_CHROMA_DELTA
+        changed = true
+      }
+    }
+    if (!changed) return
   }
 }
 
@@ -207,16 +234,25 @@ export function buildScale(base: string, options: BuildScaleOptions): Scale {
 
   const minPercent = options.minChromaPercent ?? 0.28
   const maxPercent = options.maxChromaPercent ?? 0.92
-  const result = {} as Scale
+  const chromaByShade = {} as Record<Shade, number>
 
   for (const shade of SHADES) {
     const ratio = shadeRatio(map[shade], map)
     const percent = minPercent + (maxPercent - minPercent) * Math.sin(Math.PI * ratio)
     const hue = normalizeHue(info.h + (options.hueDrift ?? 0) * (ratio - 0.5))
-    const chroma = contrastChroma[shade] ?? Math.max(
+    chromaByShade[shade] = contrastChroma[shade] ?? Math.max(
       options.minChroma ?? 0,
       gamutChroma(lightness[shade], hue) * percent * chromaScale,
     )
+  }
+
+  smoothAdjacentChroma(chromaByShade, anchorShade)
+
+  const result = {} as Scale
+  for (const shade of SHADES) {
+    const ratio = shadeRatio(map[shade], map)
+    const hue = normalizeHue(info.h + (options.hueDrift ?? 0) * (ratio - 0.5))
+    const chroma = chromaByShade[shade]
     result[shade] = options.gamut === 'p3'
       ? p3FromOklch(lightness[shade], chroma, hue)
       : hexFromOklch(lightness[shade], chroma, hue)

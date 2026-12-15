@@ -52,6 +52,7 @@ Use `upgradeToV2()` in the palette store to opt a legacy project into v2. The bu
 - **Anchored primary:** the input HEX appears exactly at its nearest scale step. If a contrast target conflicts with the anchor, the anchor wins.
 - **Contrast targets:** `600 ≥ 4.5:1` and `500 ≥ 3:1` on white; `50`/`950` form a ≥ `4.5:1` text/background pair. Vivid yellows reduce chroma instead of failing.
 - **Strict monotonicity:** every scale has strictly decreasing OKLCH lightness from `50` to `950`.
+- **Chroma continuity:** generated adjacent non-anchor shades are limited to `0.12` OKLCH chroma difference. This reduces measured gamut-capacity spikes; an exact primary anchor and explicit user overrides retain their original values.
 - **Automatic text colors:** each swatch gets a `textOn` choice from WCAG or APCA.
 - **Hue drift:** light shades drift warmer by up to `+7°`; dark shades drift cooler.
 - **Semantics:** success/warning/error/info nudge toward the primary hue, move away near red/green conflicts, and are checked under protan/deutan simulation.
