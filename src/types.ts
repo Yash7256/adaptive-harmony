@@ -31,7 +31,7 @@ export interface HsvValues {
 
 export interface PaletteConfig {
   schemaVersion: 1
-  /** Absent defaults to v2; explicitly versioned v1 projects remain on v1. */
+  /** Absent resolves to legacy v1; new palettes should explicitly store v2. */
   engineVersion?: EngineVersion
   baseColors: { primary: string; secondary: string | null; accent: string | null }
   harmonyMode: HarmonyMode

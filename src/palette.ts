@@ -4,8 +4,11 @@ import { generatePaletteV2 } from './v2'
 
 export function resolveEngineVersion(config: PaletteConfig): EngineVersion {
   const fromExtensions = config.extensions?.colorEngineVersion
-  const candidate = config.engineVersion ?? (fromExtensions === 1 || fromExtensions === 2 ? fromExtensions : undefined)
-  return candidate === 2 ? 2 : 1
+  const extVersion = fromExtensions === 1 || fromExtensions === 2 ? fromExtensions : undefined
+  if (config.engineVersion !== undefined && extVersion !== undefined && config.engineVersion !== extVersion) {
+    throw new Error('engineVersion conflicts with extensions.colorEngineVersion')
+  }
+  return config.engineVersion ?? extVersion ?? 1
 }
 
 export function generatePalette(
