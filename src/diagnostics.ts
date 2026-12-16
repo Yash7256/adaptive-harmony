@@ -123,6 +123,14 @@ const SEMANTICS: readonly SemanticName[] = ['success', 'warning', 'error', 'info
 const SEMANTIC_WARNING_THRESHOLD = 0.09
 const SEMANTIC_LOW_SEPARATION_THRESHOLD = 0.045
 
+/** Shared classification used by the semantic diagnostics and its boundary tests. */
+export function classifySemanticDeltaE(deltaE: number): DiagnosticStatus {
+  if (!Number.isFinite(deltaE)) return 'invalid'
+  if (deltaE < SEMANTIC_LOW_SEPARATION_THRESHOLD) return 'fail'
+  if (deltaE < SEMANTIC_WARNING_THRESHOLD) return 'warning'
+  return 'pass'
+}
+
 /** Pairwise OKLab semantic distinction heuristic. It is not an accessibility conformance test. */
 export function diagnoseSemanticDistinction(
   colors: Partial<Record<SemanticName, string | null | undefined>>,
@@ -142,11 +150,7 @@ export function diagnoseSemanticDistinction(
         continue
       }
       const deltaE = deltaEOkLab(firstColor, secondColor)
-      const status: DiagnosticStatus = deltaE < SEMANTIC_LOW_SEPARATION_THRESHOLD
-        ? 'fail'
-        : deltaE < SEMANTIC_WARNING_THRESHOLD
-          ? 'warning'
-          : 'pass'
+      const status = classifySemanticDeltaE(deltaE)
       results.push({
         theme: theme ?? null, first, second, firstColor, secondColor, deltaE,
         warningThreshold: SEMANTIC_WARNING_THRESHOLD,

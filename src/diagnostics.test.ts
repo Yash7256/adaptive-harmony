@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { generatePalette } from './index'
-import { isInGamut } from './gamut'
+import { isInGamut, parseColor } from './gamut'
 import {
+  classifySemanticDeltaE,
   diagnoseColorVisionPairs,
   diagnoseContrastPairs,
   diagnoseSemanticDistinction,
@@ -9,6 +10,15 @@ import {
 } from './diagnostics'
 
 describe('shared palette diagnostics', () => {
+  const semanticPairs = [
+    ['success', 'warning'],
+    ['success', 'error'],
+    ['success', 'info'],
+    ['warning', 'error'],
+    ['warning', 'info'],
+    ['error', 'info'],
+  ] as const
+
   it('evaluates explicit AA, AAA, large-text and non-text contrast requirements', () => {
     const results = diagnoseContrastPairs([
       { id: 'body', theme: 'light', foregroundToken: 'text.body', foreground: '#777777', backgroundToken: 'tokens.background', background: '#ffffff', requirement: 'aa-normal-text' },
@@ -80,11 +90,21 @@ describe('shared palette diagnostics', () => {
     }
   })
 
-  it('compares every semantic pair and reports missing values explicitly', () => {
+  it.each(['light', 'dark'] as const)('compares every semantic pair in the %s theme and reports missing values explicitly', (theme) => {
     const distinct = { success: '#008000', warning: '#ffcc00', error: '#cc0000', info: '#0066cc' }
-    expect(diagnoseSemanticDistinction(distinct)).toHaveLength(6)
-    expect(diagnoseSemanticDistinction(distinct).every((result) => Number.isFinite(result.deltaE))).toBe(true)
-    expect(diagnoseSemanticDistinction({ ...distinct, warning: undefined }).filter(({ status }) => status === 'invalid')).toHaveLength(3)
+    const diagnostics = diagnoseSemanticDistinction(distinct, theme)
+    const repeated = diagnoseSemanticDistinction(distinct, theme)
+    expect(diagnostics).toHaveLength(6)
+    expect(diagnostics).toEqual(repeated)
+    expect(diagnostics.map(({ first, second }) => [first, second])).toEqual(semanticPairs)
+    for (const diagnostic of diagnostics) {
+      expect(diagnostic.theme).toBe(theme)
+      expect(diagnostic.firstColor && parseColor(diagnostic.firstColor)).toBeTruthy()
+      expect(diagnostic.secondColor && parseColor(diagnostic.secondColor)).toBeTruthy()
+      expect(Number.isFinite(diagnostic.deltaE)).toBe(true)
+      expect(diagnostic.status).toBe('pass')
+    }
+    expect(diagnoseSemanticDistinction({ ...distinct, warning: undefined }, theme).filter(({ status }) => status === 'invalid')).toHaveLength(3)
     const close = diagnoseSemanticDistinction({ success: '#808080', warning: '#858585', error: '#8c8c8c', info: '#989898' })
     expect(close.find(({ first, second }) => first === 'success' && second === 'warning')?.status).toBe('fail')
     expect(close.find(({ first, second }) => first === 'success' && second === 'info')?.status).toBe('warning')
@@ -116,6 +136,22 @@ describe('shared palette diagnostics', () => {
     }
   })
 
+  it.each([
+    { deltaE: 0.045 - 0.000001, status: 'fail', label: 'just below 0.045' },
+    { deltaE: 0.045, status: 'warning', label: 'exactly 0.045' },
+    { deltaE: 0.045 + 0.000001, status: 'warning', label: 'just above 0.045' },
+    { deltaE: 0.09 - 0.000001, status: 'warning', label: 'just below 0.09' },
+    { deltaE: 0.09, status: 'pass', label: 'exactly 0.09' },
+    { deltaE: 0.09 + 0.000001, status: 'pass', label: 'just above 0.09' },
+  ] as const)('classifies the semantic threshold $label', ({ deltaE, status }) => {
+    expect(classifySemanticDeltaE(deltaE)).toBe(status)
+  })
+
+  it('marks non-finite semantic distances invalid', () => {
+    expect(classifySemanticDeltaE(Number.NaN)).toBe('invalid')
+    expect(classifySemanticDeltaE(Number.POSITIVE_INFINITY)).toBe('invalid')
+  })
+
   it('keeps semantic distinction separate from light/dark foreground contrast', () => {
     const colors = { success: '#008000', warning: '#ffcc00', error: '#777777', info: '#0066cc' }
     const lightSemantics = diagnoseSemanticDistinction(colors, 'light')
@@ -130,7 +166,7 @@ describe('shared palette diagnostics', () => {
     expect(contrast.status).toBe('fail')
   })
 
-  it('is deterministic across all generated harmony modes, themes, and representative seeds', () => {
+  it('classifies every generated semantic pair deterministically across modes, themes, and seeds', () => {
     const harmonyModes = ['analogous', 'complementary', 'triadic', 'split-complementary', 'tetradic', 'monochrome'] as const
     for (const harmonyMode of harmonyModes) {
       for (const seed of [0, 1, 7, 13]) {
@@ -151,8 +187,20 @@ describe('shared palette diagnostics', () => {
           const secondDiagnostics = diagnoseSemanticDistinction(second.semantic, theme)
           expect(firstDiagnostics, `${harmonyMode} seed=${seed} ${theme}`).toEqual(secondDiagnostics)
           expect(firstDiagnostics).toHaveLength(6)
-          expect(firstDiagnostics.every(({ deltaE, theme: resultTheme }) => Number.isFinite(deltaE) && resultTheme === theme)).toBe(true)
+          expect(firstDiagnostics.map(({ first: firstName, second: secondName }) => [firstName, secondName])).toEqual(semanticPairs)
+          for (const diagnostic of firstDiagnostics) {
+            expect(diagnostic.theme, `${harmonyMode} seed=${seed} ${theme}`).toBe(theme)
+            expect(diagnostic.firstColor && parseColor(diagnostic.firstColor), `${harmonyMode} seed=${seed} ${theme} ${diagnostic.first}`).toBeTruthy()
+            expect(diagnostic.secondColor && parseColor(diagnostic.secondColor), `${harmonyMode} seed=${seed} ${theme} ${diagnostic.second}`).toBeTruthy()
+            expect(Number.isFinite(diagnostic.deltaE), `${harmonyMode} seed=${seed} ${theme} ${diagnostic.first}/${diagnostic.second}`).toBe(true)
+          }
           expect(firstDiagnostics.every(({ explanation }) => !/WCAG|conformance/i.test(explanation))).toBe(true)
+          for (const diagnostic of firstDiagnostics) {
+            const expectedStatus = diagnostic.first === 'warning' && diagnostic.second === 'error' && seed === 7
+              ? 'warning'
+              : 'pass'
+            expect(diagnostic.status, `${harmonyMode} seed=${seed} ${theme} ${diagnostic.first}/${diagnostic.second}`).toBe(expectedStatus)
+          }
           const warningError = firstDiagnostics.find(({ first, second }) => first === 'warning' && second === 'error')!
           if (seed === 7) {
             expect(warningError.status, `${harmonyMode} seed=${seed} ${theme} warning/error`).toBe('warning')

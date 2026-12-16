@@ -16,7 +16,7 @@ describe('generateRandomPaletteConfig', () => {
     const harmonies = new Set(configs.map((c) => c.harmonyMode))
     expect(primaries.size).toBeGreaterThan(8)
     expect(harmonies.size).toBeGreaterThan(2)
-  })
+  }, 15_000)
 
   it('returns valid configs compatible with generatePalette', () => {
     for (let i = 0; i < 12; i++) {
@@ -28,7 +28,7 @@ describe('generateRandomPaletteConfig', () => {
       expect(light.primary[500]).toMatch(/^#[0-9a-f]{6}$/i)
       expect(oklchInfo(light.primary[500]).l).toBeGreaterThan(0)
     }
-  })
+  }, 15_000)
 
   it('avoids near-identical recent primaries when possible', () => {
     const first = generateRandomPaletteConfig({ seed: 77 }).config

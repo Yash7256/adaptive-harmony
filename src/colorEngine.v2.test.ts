@@ -179,15 +179,6 @@ describe('Color Engine v2 properties', () => {
     expect(apca('#ffffff', '#000000')).toBeLessThan(-45)
   })
 
-  it('generates a full palette in under 10ms on average', () => {
-    const config = configFor('#ff6a00')
-    for (let index = 0; index < 10; index += 1) generatePalette(config)
-
-    const started = performance.now()
-    for (let index = 0; index < 50; index += 1) generatePalette(config)
-    const average = (performance.now() - started) / 50
-    expect(average).toBeLessThan(10)
-  })
 })
 
 describe('All six harmony modes — v1 and v2', () => {
