@@ -39,7 +39,8 @@ function pick<T>(rand: () => number, items: readonly T[]): T {
   return items[Math.floor(rand() * items.length)]!
 }
 
-function randomSeed(): number {
+/** Resolves an unsigned seed using the same crypto-first fallback as random generation. */
+export function resolveRandomSeed(): number {
   if (typeof crypto !== 'undefined' && 'getRandomValues' in crypto) {
     const buf = new Uint32Array(1)
     crypto.getRandomValues(buf)
@@ -164,7 +165,7 @@ function nudgePrimary(config: PaletteConfig, rand: () => number): PaletteConfig 
 
 /** Generate a complete, random, validated palette configuration (seeded). */
 export function generateRandomPaletteConfig(options: RandomPaletteOptions = {}): RandomPaletteResult {
-  const seed = options.seed ?? randomSeed()
+  const seed = options.seed ?? resolveRandomSeed()
   const history = (options.history ?? []).slice(-30)
   const maxAttempts = Math.max(1, options.maxAttempts ?? 10)
   const rand = mulberry32(seed)

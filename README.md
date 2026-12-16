@@ -37,6 +37,7 @@ Use `upgradeToV2()` in the palette store to opt a legacy project into v2. The bu
 | `v2.ts` | v2 palette assembly |
 | `palette.ts` | Version dispatch |
 | `mutations.ts` | Overrides, locks, regeneration |
+| `intelligence.ts` | Context-aware V2 candidate generation, evaluation, ranking, explanations, and reproducible generation metadata |
 | `format.ts` | HEX/RGB/HSL/OKLCH/HSV formatting |
 | `export/` | CSS, Tailwind v4, DTCG, and Figma exporters |
 | `index.ts` | Public API only |
@@ -87,6 +88,40 @@ exportPalette(palette, 'tailwind-v4') // @theme variables
 exportPalette(palette, 'dtcg')        // DTCG JSON
 exportPalette(palette, 'figma')       // Figma variables JSON
 ```
+
+---
+
+## Context-aware candidate generation
+
+`generateIntelligentPalette(config, request)` is an additive V2 workflow. It requires a config that resolves explicitly to V2; the existing `generatePalette()` dispatch, V1 output, and export/MCP seed behavior are unchanged.
+
+```ts
+const result = generateIntelligentPalette(config, {
+  seed: 42,
+  candidateCount: 5,
+  mode: 'light',
+  context: { industry: 'finance', useCase: 'saas-dashboard' },
+  constraints: { minimumTextContrast: 4.5 },
+})
+
+if (result.status === 'selected') {
+  result.selectedCandidate // generated candidate and pre-edit evaluation
+  result.finalPalette      // selected palette after validated global overrides
+  result.metadata          // persist separately from PaletteConfig
+}
+```
+
+- Supported industries: technology, finance, healthcare, education, ecommerce, gaming, food-beverage, media-entertainment, and travel-hospitality. Supported use cases are SaaS dashboard, marketing website, ecommerce storefront, mobile application, enterprise application, data visualization, landing page, and content platform (use their kebab-case `UseCase` values).
+- Context resolves to documented tone, saturation, contrast, and energy preferences. It changes derived secondary/accent generation inputs, candidate-seed derivation, default candidate count, and ranking weights; it does not substitute industry-specific palettes. With no context, candidate zero uses the same seed and palette as `generatePalette(config, seed, mode)`.
+- Candidate count is bounded from 2 to 12. The default is 5, adjusted to 4 for low-energy contexts and 6 for high-energy contexts. Candidate seeds use a stable 32-bit derivation over the base seed, candidate index, and normalized context.
+- Scoring version 1 normalizes contrast, harmony, distinguishability, and scale-coherence metrics to 0–1 and combines them with weights that sum to 1. Base weights are 0.35, 0.25, 0.20, and 0.20. Context may adjust those weights. Ties resolve by overall score, dimension scores, then candidate ID. Scores are rounded to six decimals.
+- Invalid palette structure and configured `minimumTextContrast` / `minimumSemanticSeparation` violations are hard constraints. Hard failures receive no rank and cannot be selected. If all candidates fail, the result is `no-valid-candidate`; it does not call a failed candidate accessible or best.
+- Contrast evaluation uses the shared contrast diagnostic and only verified values contribute to the score. Estimated Display P3 contrast is never treated as verified or allowed to satisfy a configured hard contrast constraint. Semantic separation uses the shared OKLab diagnostic. Coherence measures scale lightness ordering and adjacent chroma continuity; these are generation-quality signals, not accessibility claims.
+- Explanations list all four measured score contributions and trade-offs actually present in competing candidates. They are deterministic and do not use an LLM.
+- Existing `PaletteConfig.overrides` are omitted while candidates are evaluated, then restored after selection. `finalEvaluation.stage` labels the post-override evaluation separately from the selected candidate's pre-override evaluation. The returned config contains no seed; `GenerationMetadata` records base/candidate seeds, candidate count, context, mode, V2 engine version, scoring version/weights, and a normalized config fingerprint. Persist metadata beside the palette config through the consuming application; the engine has no persistence dependency. `serializeGenerationMetadata()`, `parseGenerationMetadata()`, and `reproduceIntelligentGeneration()` support that boundary.
+- The shared engine's current validated config has global overrides only. It does not define a theme-specific override schema; light/dark override storage and application remain with the consuming application and are not inferred or redefined here.
+
+Run `npm run benchmark:intelligence` to record average, median, and p95 selection times for the default and maximum candidate counts. The benchmark records measurements without an arbitrary timing gate.
 
 ---
 

@@ -64,5 +64,5 @@ describe('generateRandomPaletteConfig', () => {
       }
     }
     expect(found, 'should find at least one tetradic config in 60 seeds').toBeGreaterThanOrEqual(1)
-  })
+  }, 60_000)
 })

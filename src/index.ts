@@ -81,6 +81,40 @@ export {
 export { generatePaletteV2, generateDarkPalette } from './v2'
 export { generatePalette, resolveEngineVersion } from './palette'
 export { generateRandomPaletteConfig, type RandomPaletteOptions, type RandomPaletteResult } from './random'
+export {
+  DEFAULT_CANDIDATE_COUNT,
+  MAX_CANDIDATE_COUNT,
+  MIN_CANDIDATE_COUNT,
+  SCORING_CONFIGS,
+  SCORING_VERSION,
+  deriveCandidateSeed,
+  evaluatePaletteCandidate,
+  generationContextProfile,
+  generateIntelligentPalette,
+  normalizeGenerationContext,
+  parseGenerationMetadata,
+  rankCandidateEvaluations,
+  reproduceIntelligentGeneration,
+  serializeGenerationMetadata,
+  type CandidateDiagnostic,
+  type CandidateEvaluation,
+  type CandidateScores,
+  type CandidateSelectionExplanation,
+  type CandidateWeights,
+  type EnergyPreference,
+  type EvaluationDimension,
+  type GenerationConstraints,
+  type GenerationContext,
+  type GenerationMetadata,
+  type GenerationRequest,
+  type Industry,
+  type IntelligentGenerationResult,
+  type PaletteCandidate,
+  type RankedPaletteCandidate,
+  type SaturationPreference,
+  type UseCase,
+  type VisualTone,
+} from './intelligence'
 
 export {
   colorForSelection,

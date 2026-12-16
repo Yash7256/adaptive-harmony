@@ -14,7 +14,8 @@
     "build": "tsup",
     "prepare": "npm run build",
     "test": "vitest run --exclude bench/**",
-    "benchmark:generation": "vitest run bench/generation.bench.test.ts --reporter=verbose"
+    "benchmark:generation": "vitest run bench/generation.bench.test.ts --reporter=verbose",
+    "benchmark:intelligence": "vitest run bench/intelligence.bench.test.ts --reporter=verbose"
   },
   "exports": {
     ".": {

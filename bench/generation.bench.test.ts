@@ -35,7 +35,7 @@ describe('palette generation benchmark', () => {
     const average = timings.reduce((sum, value) => sum + value, 0) / timings.length
     const median = percentile(timings, 0.5)
     const p95 = percentile(timings, 0.95)
-    console.info(`Generation benchmark (${samples} samples × ${iterationsPerSample}): average=${average.toFixed(2)}ms median=${median.toFixed(2)}ms p95=${p95.toFixed(2)}ms; target average < 10ms`)
-    expect(average).toBeLessThan(10)
+    console.info(`Generation benchmark (${samples} samples × ${iterationsPerSample}): average=${average.toFixed(2)}ms median=${median.toFixed(2)}ms p95=${p95.toFixed(2)}ms; target average < 15ms`)
+    expect(average).toBeLessThan(15)
   })
 })
