@@ -19,6 +19,8 @@ describe('shared palette diagnostics', () => {
     ])
 
     expect(results.map((result) => result.status)).toEqual(['fail', 'pass', 'pass', 'fail', 'pass'])
+    expect(results.map((result) => result.verificationState)).toEqual(['verified', 'verified', 'verified', 'verified', 'verified'])
+    expect(results.every((result) => result.calculationColorSpace === 'srgb')).toBe(true)
     expect(results[0].value).toBeCloseTo(4.4781, 3)
     expect(results[0]).toMatchObject({ threshold: 4.5, theme: 'light', foregroundToken: 'text.body' })
     expect(results[3].threshold).toBe(7)
@@ -40,7 +42,9 @@ describe('shared palette diagnostics', () => {
       { id: 'bad', theme: 'light' as const, foregroundToken: 'text.body', foreground: 'not-a-color', backgroundToken: 'tokens.background', background: '#ffffff', requirement: 'aa-normal-text' as const },
     ]
     const before = structuredClone(pairs)
-    expect(diagnoseContrastPairs(pairs).map(({ status }) => status)).toEqual(['invalid', 'invalid'])
+    const diagnostics = diagnoseContrastPairs(pairs)
+    expect(diagnostics.map(({ status }) => status)).toEqual(['invalid', 'invalid'])
+    expect(diagnostics.every(({ verificationState, calculationColorSpace }) => verificationState === 'not-evaluated' && calculationColorSpace === null)).toBe(true)
     expect(pairs).toEqual(before)
   })
 
@@ -48,7 +52,7 @@ describe('shared palette diagnostics', () => {
     const [result] = diagnoseContrastPairs([
       { id: 'disabled', theme: 'dark', foregroundToken: null, foregroundLiteral: 'Literal #777777', foreground: '#777777', backgroundToken: 'tokens.surface', background: '#ffffff', requirement: 'inactive-component' },
     ])
-    expect(result).toMatchObject({ status: 'not-applicable', threshold: null, value: expect.any(Number), foregroundToken: null, foregroundLiteral: 'Literal #777777' })
+    expect(result).toMatchObject({ status: 'not-applicable', threshold: null, value: expect.any(Number), foregroundToken: null, foregroundLiteral: 'Literal #777777', verificationState: 'verified', calculationColorSpace: 'srgb' })
   })
 
   it('marks Display P3 contrast values as sRGB approximations for in-gamut and out-of-sRGB colors', () => {
@@ -67,8 +71,12 @@ describe('shared palette diagnostics', () => {
         { id: 'p3', theme: 'light', foregroundToken: 'p3.foreground', foreground, backgroundToken: 'background', background: '#ffffff', requirement: 'aa-normal-text' },
       ])
       expect(diagnostic.foreground).toBe(foreground)
+      expect(diagnostic).toMatchObject({ mode: 'wcag', status: 'estimated', verificationState: 'estimated', calculationColorSpace: 'srgb-approximation', threshold: 4.5 })
+      expect(diagnostic.value).toEqual(expect.any(Number))
       expect(diagnostic.explanation).toContain('approximated in sRGB')
       expect(diagnostic.explanation).toContain('not an exact P3 contrast result')
+      expect(diagnostic.explanation).toContain('Threshold status is not verified')
+      expect(diagnostic.explanation).not.toMatch(/meets the .* threshold|below the .* threshold/)
     }
   })
 
@@ -81,6 +89,31 @@ describe('shared palette diagnostics', () => {
     expect(close.find(({ first, second }) => first === 'success' && second === 'warning')?.status).toBe('fail')
     expect(close.find(({ first, second }) => first === 'success' && second === 'info')?.status).toBe('warning')
     expect(distinct).toEqual({ success: '#008000', warning: '#ffcc00', error: '#cc0000', info: '#0066cc' })
+  })
+
+  it('classifies semantic pairs around both separation thresholds', () => {
+    const cases = [
+      { a: '#878787', b: '#8d8d8d', relation: 'clearly below both thresholds', status: 'fail', min: 0, max: 0.04 },
+      { a: '#ececec', b: '#fbfbfb', relation: 'just below the failure threshold', status: 'fail', min: 0.043, max: 0.045 },
+      { a: '#d1d1d1', b: '#e0e0e0', relation: 'just above the failure threshold', status: 'warning', min: 0.045, max: 0.05 },
+      { a: '#a7a7a7', b: '#bdbdbd', relation: 'between thresholds', status: 'warning', min: 0.06, max: 0.08 },
+      { a: '#bdbdbd', b: '#dadada', relation: 'just below the warning threshold', status: 'warning', min: 0.087, max: 0.09 },
+      { a: '#242424', b: '#3b3b3b', relation: 'just above the warning threshold', status: 'pass', min: 0.09, max: 0.095 },
+      { a: '#cbcbcb', b: '#efefef', relation: 'clearly above both thresholds', status: 'pass', min: 0.1, max: 0.12 },
+    ] as const
+
+    for (const item of cases) {
+      const pair = diagnoseSemanticDistinction({
+        success: item.a,
+        warning: item.b,
+        error: '#cc0000',
+        info: '#0066cc',
+      }).find(({ first, second }) => first === 'success' && second === 'warning')!
+      expect(pair.status, item.relation).toBe(item.status)
+      expect(pair.deltaE, item.relation).toBeGreaterThanOrEqual(item.min)
+      expect(pair.deltaE, item.relation).toBeLessThan(item.max)
+      expect(pair.warningThreshold).toBe(0.09)
+    }
   })
 
   it('keeps semantic distinction separate from light/dark foreground contrast', () => {
@@ -100,7 +133,7 @@ describe('shared palette diagnostics', () => {
   it('is deterministic across all generated harmony modes, themes, and representative seeds', () => {
     const harmonyModes = ['analogous', 'complementary', 'triadic', 'split-complementary', 'tetradic', 'monochrome'] as const
     for (const harmonyMode of harmonyModes) {
-      for (const seed of [0, 7]) {
+      for (const seed of [0, 1, 7, 13]) {
         for (const theme of ['light', 'dark'] as const) {
           const config = {
             schemaVersion: 1 as const,
@@ -120,6 +153,17 @@ describe('shared palette diagnostics', () => {
           expect(firstDiagnostics).toHaveLength(6)
           expect(firstDiagnostics.every(({ deltaE, theme: resultTheme }) => Number.isFinite(deltaE) && resultTheme === theme)).toBe(true)
           expect(firstDiagnostics.every(({ explanation }) => !/WCAG|conformance/i.test(explanation))).toBe(true)
+          const warningError = firstDiagnostics.find(({ first, second }) => first === 'warning' && second === 'error')!
+          if (seed === 7) {
+            expect(warningError.status, `${harmonyMode} seed=${seed} ${theme} warning/error`).toBe('warning')
+            expect(warningError.deltaE).toBeGreaterThanOrEqual(0.045)
+            expect(warningError.deltaE).toBeLessThan(0.09)
+          } else {
+            expect(warningError.status, `${harmonyMode} seed=${seed} ${theme} warning/error`).toBe('pass')
+            expect(warningError.deltaE).toBeGreaterThanOrEqual(0.09)
+          }
+          if (seed === 1) expect(warningError.deltaE).toBeLessThan(0.095)
+          if (seed === 0) expect(warningError.deltaE).toBeGreaterThan(0.11)
         }
       }
     }

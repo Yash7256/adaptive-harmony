@@ -61,8 +61,11 @@ export {
   type ColorVisionDiagnostic,
   type ColorVisionPairInput,
   type ContrastDiagnostic,
+  type ContrastDiagnosticStatus,
+  type ContrastCalculationColorSpace,
   type ContrastPairInput,
   type ContrastRequirement,
+  type ContrastVerificationState,
   type DiagnosticStatus,
   type SemanticDistinctionDiagnostic,
 } from './diagnostics'

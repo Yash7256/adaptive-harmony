@@ -5,6 +5,9 @@ import type { PaletteMode, SemanticName } from './types'
 
 export type ContrastRequirement = 'aa-normal-text' | 'aa-large-text' | 'aaa-normal-text' | 'aaa-large-text' | 'non-text' | 'inactive-component'
 export type DiagnosticStatus = 'pass' | 'warning' | 'fail' | 'invalid' | 'not-applicable'
+export type ContrastDiagnosticStatus = DiagnosticStatus | 'estimated'
+export type ContrastVerificationState = 'verified' | 'estimated' | 'not-evaluated'
+export type ContrastCalculationColorSpace = 'srgb' | 'srgb-approximation' | null
 
 export interface ContrastPairInput {
   id: string
@@ -31,7 +34,10 @@ export interface ContrastDiagnostic {
   mode: 'wcag'
   value: number | null
   threshold: number | null
-  status: DiagnosticStatus
+  /** P3 pairs receive an estimated status and never a pass/fail classification. */
+  status: ContrastDiagnosticStatus
+  verificationState: ContrastVerificationState
+  calculationColorSpace: ContrastCalculationColorSpace
   explanation: string
 }
 
@@ -51,7 +57,12 @@ export function diagnoseContrastPairs(pairs: readonly ContrastPairInput[]): Cont
     const background = pair.background && parseColor(pair.background) ? pair.background : null
     const mode = 'wcag' as const
     const p3Input = [foreground, background].some((color) => color !== null && parse(color)?.mode === 'p3')
-    const explain = (message: string) => p3Input
+    const approximationApplied = Boolean(foreground && background && p3Input)
+    const verificationState = !foreground || !background ? 'not-evaluated' as const : p3Input ? 'estimated' as const : 'verified' as const
+    const calculationColorSpace = verificationState === 'not-evaluated'
+      ? null
+      : p3Input ? 'srgb-approximation' as const : 'srgb' as const
+    const explain = (message: string) => approximationApplied
       ? `${message} Display P3 input was approximated in sRGB; this is not an exact P3 contrast result.`
       : message
     if (!foreground || !background) {
@@ -63,6 +74,8 @@ export function diagnoseContrastPairs(pairs: readonly ContrastPairInput[]): Cont
         value: null,
         threshold,
         status: 'invalid',
+        verificationState,
+        calculationColorSpace,
         explanation: explain(!foreground && !background
           ? 'Foreground and background colors are missing or invalid.'
           : !foreground
@@ -72,7 +85,7 @@ export function diagnoseContrastPairs(pairs: readonly ContrastPairInput[]): Cont
     }
     const value = contrastValue(foreground, background, mode)
     if (threshold === null) {
-      return { ...pair, foreground, background, mode, value, threshold, status: 'not-applicable', explanation: explain('Inactive controls are exempt from WCAG contrast minimums; the rendered pair is measured for reference.') }
+      return { ...pair, foreground, background, mode, value, threshold, status: 'not-applicable', verificationState, calculationColorSpace, explanation: explain('Inactive controls are exempt from WCAG contrast minimums; the rendered pair is measured for reference.') }
     }
     return {
       ...pair,
@@ -81,10 +94,14 @@ export function diagnoseContrastPairs(pairs: readonly ContrastPairInput[]): Cont
       mode,
       value,
       threshold,
-      status: value >= threshold ? 'pass' : 'fail',
-      explanation: explain(value >= threshold
-        ? `Contrast meets the ${pair.requirement} threshold.`
-        : `Contrast is below the ${pair.requirement} threshold.`),
+      status: p3Input ? 'estimated' : value >= threshold ? 'pass' : 'fail',
+      verificationState,
+      calculationColorSpace,
+      explanation: explain(p3Input
+        ? 'Threshold status is not verified for Display P3.'
+        : value >= threshold
+          ? `Contrast meets the ${pair.requirement} threshold.`
+          : `Contrast is below the ${pair.requirement} threshold.`),
     }
   })
 }
