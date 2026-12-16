@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { generatePalette } from './index'
+import { isInGamut } from './gamut'
 import {
   diagnoseColorVisionPairs,
   diagnoseContrastPairs,
@@ -49,6 +51,27 @@ describe('shared palette diagnostics', () => {
     expect(result).toMatchObject({ status: 'not-applicable', threshold: null, value: expect.any(Number), foregroundToken: null, foregroundLiteral: 'Literal #777777' })
   })
 
+  it('marks Display P3 contrast values as sRGB approximations for in-gamut and out-of-sRGB colors', () => {
+    const srgb = diagnoseContrastPairs([
+      { id: 'srgb', theme: 'light', foregroundToken: 'text', foreground: '#777777', backgroundToken: 'background', background: '#ffffff', requirement: 'aa-normal-text' },
+    ])[0]!
+    expect(srgb.status).toBe('fail')
+    expect(srgb.explanation).not.toContain('approximated in sRGB')
+    expect(srgb.value).toBeCloseTo(4.4781, 3)
+
+    const p3Values = ['color(display-p3 0.5 0.5 0.5)', 'color(display-p3 1 0 0)']
+    expect(isInGamut(p3Values[0]!)).toBe(true)
+    expect(isInGamut(p3Values[1]!)).toBe(false)
+    for (const foreground of p3Values) {
+      const [diagnostic] = diagnoseContrastPairs([
+        { id: 'p3', theme: 'light', foregroundToken: 'p3.foreground', foreground, backgroundToken: 'background', background: '#ffffff', requirement: 'aa-normal-text' },
+      ])
+      expect(diagnostic.foreground).toBe(foreground)
+      expect(diagnostic.explanation).toContain('approximated in sRGB')
+      expect(diagnostic.explanation).toContain('not an exact P3 contrast result')
+    }
+  })
+
   it('compares every semantic pair and reports missing values explicitly', () => {
     const distinct = { success: '#008000', warning: '#ffcc00', error: '#cc0000', info: '#0066cc' }
     expect(diagnoseSemanticDistinction(distinct)).toHaveLength(6)
@@ -72,6 +95,34 @@ describe('shared palette diagnostics', () => {
     ])
     expect(lightSemantics.find(({ first, second }) => first === 'success' && second === 'error')?.status).toBe('pass')
     expect(contrast.status).toBe('fail')
+  })
+
+  it('is deterministic across all generated harmony modes, themes, and representative seeds', () => {
+    const harmonyModes = ['analogous', 'complementary', 'triadic', 'split-complementary', 'tetradic', 'monochrome'] as const
+    for (const harmonyMode of harmonyModes) {
+      for (const seed of [0, 7]) {
+        for (const theme of ['light', 'dark'] as const) {
+          const config = {
+            schemaVersion: 1 as const,
+            engineVersion: 2 as const,
+            baseColors: { primary: '#e74c3c', secondary: null, accent: null },
+            harmonyMode,
+            overrides: {},
+            locks: [],
+            themeModes: { light: true, dark: true },
+            neutralTint: 'warm' as const,
+          }
+          const first = generatePalette(config, seed, theme)
+          const second = generatePalette(config, seed, theme)
+          const firstDiagnostics = diagnoseSemanticDistinction(first.semantic, theme)
+          const secondDiagnostics = diagnoseSemanticDistinction(second.semantic, theme)
+          expect(firstDiagnostics, `${harmonyMode} seed=${seed} ${theme}`).toEqual(secondDiagnostics)
+          expect(firstDiagnostics).toHaveLength(6)
+          expect(firstDiagnostics.every(({ deltaE, theme: resultTheme }) => Number.isFinite(deltaE) && resultTheme === theme)).toBe(true)
+          expect(firstDiagnostics.every(({ explanation }) => !/WCAG|conformance/i.test(explanation))).toBe(true)
+        }
+      }
+    }
   })
 
   it('uses deterministic Machado severity 1.0 simulations for all three deficiencies', () => {

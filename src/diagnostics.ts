@@ -35,7 +35,7 @@ export interface ContrastDiagnostic {
   explanation: string
 }
 
-const CONTRAST_THRESHOLDS: Record<ContrastRequirement, number> = {
+const CONTRAST_THRESHOLDS: Record<Exclude<ContrastRequirement, 'inactive-component'>, number> = {
   'aa-normal-text': 4.5,
   'aa-large-text': 3,
   'aaa-normal-text': 7,
@@ -50,6 +50,10 @@ export function diagnoseContrastPairs(pairs: readonly ContrastPairInput[]): Cont
     const foreground = pair.foreground && parseColor(pair.foreground) ? pair.foreground : null
     const background = pair.background && parseColor(pair.background) ? pair.background : null
     const mode = 'wcag' as const
+    const p3Input = [foreground, background].some((color) => color !== null && parse(color)?.mode === 'p3')
+    const explain = (message: string) => p3Input
+      ? `${message} Display P3 input was approximated in sRGB; this is not an exact P3 contrast result.`
+      : message
     if (!foreground || !background) {
       return {
         ...pair,
@@ -59,16 +63,16 @@ export function diagnoseContrastPairs(pairs: readonly ContrastPairInput[]): Cont
         value: null,
         threshold,
         status: 'invalid',
-        explanation: !foreground && !background
+        explanation: explain(!foreground && !background
           ? 'Foreground and background colors are missing or invalid.'
           : !foreground
             ? 'Foreground color is missing or invalid.'
-            : 'Background color is missing or invalid.',
+            : 'Background color is missing or invalid.'),
       }
     }
     const value = contrastValue(foreground, background, mode)
     if (threshold === null) {
-      return { ...pair, foreground, background, mode, value, threshold, status: 'not-applicable', explanation: 'Inactive controls are exempt from WCAG contrast minimums; the rendered pair is measured for reference.' }
+      return { ...pair, foreground, background, mode, value, threshold, status: 'not-applicable', explanation: explain('Inactive controls are exempt from WCAG contrast minimums; the rendered pair is measured for reference.') }
     }
     return {
       ...pair,
@@ -78,9 +82,9 @@ export function diagnoseContrastPairs(pairs: readonly ContrastPairInput[]): Cont
       value,
       threshold,
       status: value >= threshold ? 'pass' : 'fail',
-      explanation: value >= threshold
+      explanation: explain(value >= threshold
         ? `Contrast meets the ${pair.requirement} threshold.`
-        : `Contrast is below the ${pair.requirement} threshold.`,
+        : `Contrast is below the ${pair.requirement} threshold.`),
     }
   })
 }
@@ -98,6 +102,7 @@ export interface SemanticDistinctionDiagnostic {
 }
 
 const SEMANTICS: readonly SemanticName[] = ['success', 'warning', 'error', 'info']
+// These OKLab distances are product heuristics for visual distinction, not accessibility or WCAG criteria.
 const SEMANTIC_WARNING_THRESHOLD = 0.09
 const SEMANTIC_LOW_SEPARATION_THRESHOLD = 0.045
 
