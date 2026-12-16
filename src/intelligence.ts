@@ -5,11 +5,10 @@ import {
   type ContrastDiagnostic,
   type SemanticDistinctionDiagnostic,
 } from './diagnostics'
-import { deltaEOkLab, hexFromOklch, oklchInfo, parseColor, shortestHueDistance } from './gamut'
+import { clamp, deltaEOkLab, hexFromOklch, oklchInfo, parseColor, shortestHueDistance } from './gamut'
 import { deriveBasesV2 } from './harmony'
 import { generatePalette, resolveEngineVersion } from './palette'
 import { resolveRandomSeed } from './random'
-import { clamp } from './gamut'
 import type { GeneratedPalette, HarmonyMode, PaletteConfig, PaletteMode } from './types'
 import { SCALE_ROLES, SEMANTIC_NAMES, SHADES } from './types'
 
@@ -53,6 +52,8 @@ export interface GenerationContext {
 export type EvaluationDimension = 'contrast' | 'harmony' | 'distinguishability' | 'coherence'
 export type CandidateWeights = Record<EvaluationDimension, number>
 export type CandidateScores = CandidateWeights & { overall: number }
+export type ScoringVersion = keyof typeof SCORING_CONFIGS
+export type FinalConstraintStatus = 'passed' | 'failed' | 'unverified'
 
 export interface GenerationConstraints {
   /** Optional hard minimum WCAG contrast ratio across evaluated foreground/background pairs. */
@@ -113,6 +114,20 @@ export interface CandidateSelectionExplanation {
   tradeoffs: string[]
 }
 
+export interface ScoringStrategyInput {
+  candidate: PaletteCandidate
+  config: PaletteConfig
+  constraints: GenerationConstraints
+  weights: CandidateWeights
+  stage: CandidateEvaluation['stage']
+}
+
+export interface ScoringStrategy {
+  readonly version: number
+  readonly defaultWeights: Readonly<CandidateWeights>
+  readonly evaluate: (input: ScoringStrategyInput) => CandidateEvaluation
+}
+
 export interface GenerationMetadata {
   schemaVersion: 1
   generationId: string
@@ -121,7 +136,7 @@ export interface GenerationMetadata {
   selectedCandidateId: string | null
   candidateCount: number
   engineVersion: 2
-  scoringVersion: 1
+  scoringVersion: number
   scoringWeights: CandidateWeights
   mode: PaletteMode
   configurationFingerprint: string
@@ -133,20 +148,33 @@ export type IntelligentGenerationResult =
   | {
       status: 'selected'
       selectedCandidate: RankedPaletteCandidate
+      /** Pre-override evaluation of the selected candidate (determines selection eligibility). */
+      candidateEvaluation: CandidateEvaluation
       candidates: RankedPaletteCandidate[]
       finalConfig: PaletteConfig
       finalPalette: GeneratedPalette
+      /** Post-override evaluation of the final user-visible palette. */
       finalEvaluation: CandidateEvaluation
+      /**
+       * Whether the final palette (after manual overrides) satisfies configured hard constraints:
+       * - `'passed'`     — all configured constraints are verified and met
+       * - `'failed'`     — at least one configured constraint failed or the palette is invalid
+       * - `'unverified'` — no definite failure, but at least one contrast constraint could not be
+       *                    verified (for example, an estimated Display P3 pair)
+       */
+      finalConstraintStatus: FinalConstraintStatus
       explanation: CandidateSelectionExplanation
       metadata: GenerationMetadata
     }
   | {
       status: 'no-valid-candidate'
       selectedCandidate: null
+      candidateEvaluation: null
       candidates: RankedPaletteCandidate[]
       finalConfig: null
       finalPalette: null
       finalEvaluation: null
+      finalConstraintStatus: null
       explanation: null
       metadata: GenerationMetadata
     }
@@ -156,10 +184,17 @@ export const MAX_CANDIDATE_COUNT = 12
 export const DEFAULT_CANDIDATE_COUNT = 5
 export const SCORING_VERSION = 1 as const
 
+const EVALUATION_DIMENSIONS: readonly EvaluationDimension[] = [
+  'contrast',
+  'harmony',
+  'distinguishability',
+  'coherence',
+]
+
 /** Versioned base scoring configuration. All dimensions use a 0–1 scale. */
-export const SCORING_CONFIGS: Readonly<Record<1, Readonly<CandidateWeights>>> = {
-  1: { contrast: 0.35, harmony: 0.25, distinguishability: 0.2, coherence: 0.2 },
-}
+export const SCORING_CONFIGS: Readonly<Record<1, Readonly<CandidateWeights>>> = Object.freeze({
+  1: Object.freeze({ contrast: 0.35, harmony: 0.25, distinguishability: 0.2, coherence: 0.2 }),
+})
 
 const INDUSTRY_DEFAULTS: Record<Industry, Required<NonNullable<GenerationContext['preferences']>>> = {
   technology: { visualTone: 'modern', saturation: 'balanced', contrast: 'standard', energy: 'moderate' },
@@ -208,6 +243,10 @@ const USE_CASE_WEIGHTS: Partial<Record<UseCase, CandidateWeights>> = {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function hasOwn(value: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key)
 }
 
 function assertOnlyKeys(value: Record<string, unknown>, keys: readonly string[], label: string): void {
@@ -270,10 +309,57 @@ function resolvePreferences(context: GenerationContext | undefined): Required<No
   }
 }
 
+/**
+ * Validates externally-supplied scoring weights before normalization.
+ *
+ * Defaulting and validation policy:
+ * - Omitting the `weights` argument in `evaluatePaletteCandidate()` defaults to the selected
+ *   scoring version's default weights (`SCORING_STRATEGIES[version].defaultWeights`).
+ * - When a `weights` object is supplied, all four dimensions (`contrast`, `harmony`,
+ *   `distinguishability`, `coherence`) are required; missing or unexpected keys are rejected.
+ * - Every weight must be a finite, non-negative number (`>= 0`).
+ * - The total across all four dimensions must be finite and strictly positive (`> 0`).
+ */
+export function validateWeights(weights: unknown): CandidateWeights {
+  if (!isRecord(weights)) throw new TypeError('scoring weights must be an object')
+  assertOnlyKeys(weights, EVALUATION_DIMENSIONS, 'scoring weights')
+  for (const dimension of EVALUATION_DIMENSIONS) {
+    if (!hasOwn(weights, dimension)) {
+      throw new TypeError(`scoring weights missing required field: ${dimension}`)
+    }
+    const value = weights[dimension]
+    if (typeof value !== 'number') {
+      throw new TypeError(`scoring weight ${dimension} must be a number, got ${typeof value}`)
+    }
+    if (!Number.isFinite(value)) {
+      throw new TypeError(`scoring weight ${dimension} must be finite, got ${value}`)
+    }
+    if (value < 0) {
+      throw new TypeError(`scoring weight ${dimension} must be non-negative, got ${value}`)
+    }
+  }
+  const total = EVALUATION_DIMENSIONS.reduce((sum, dimension) => sum + (weights[dimension] as number), 0)
+  if (!Number.isFinite(total) || total <= 0) {
+    throw new TypeError('scoring weights must have a finite positive total')
+  }
+  return {
+    contrast: weights.contrast as number,
+    harmony: weights.harmony as number,
+    distinguishability: weights.distinguishability as number,
+    coherence: weights.coherence as number,
+  }
+}
+
 function normalizedWeights(weights: CandidateWeights): CandidateWeights {
-  const total = Object.values(weights).reduce((sum, weight) => sum + weight, 0)
+  const total = EVALUATION_DIMENSIONS.reduce((sum, dimension) => sum + weights[dimension], 0)
+  if (!Number.isFinite(total) || total <= 0) {
+    throw new TypeError('scoring weights must have a finite positive total')
+  }
+  if (Math.abs(total - 1) <= 4 * Number.EPSILON) {
+    return { ...weights }
+  }
   const output = {} as CandidateWeights
-  for (const dimension of ['contrast', 'harmony', 'distinguishability', 'coherence'] as const) {
+  for (const dimension of EVALUATION_DIMENSIONS) {
     output[dimension] = weights[dimension] / total
   }
   return output
@@ -340,7 +426,6 @@ function contextualizeConfig(config: PaletteConfig, seed: number, context: Gener
     1.35,
   )
   const bases = deriveBasesV2(config, seed)
-  const primaryLightness = oklchInfo(bases.primary).l
   const baseColors = { ...config.baseColors }
 
   for (const role of ['secondary', 'accent'] as const) {
@@ -352,8 +437,6 @@ function contextualizeConfig(config: PaletteConfig, seed: number, context: Gener
     baseColors[role] = hexFromOklch(lightness, source.c * chromaFactor, source.h)
   }
 
-  // These derived colors become explicit generation inputs, so replay with the recorded
-  // candidate seed reproduces the same context-adjusted role anchors.
   return { ...config, baseColors }
 }
 
@@ -384,6 +467,18 @@ function validateInputConfig(value: PaletteConfig): PaletteConfig {
     throw new TypeError('intelligent candidate generation requires an explicit V2 config; legacy V1 generation is unchanged')
   }
   return result.config
+}
+
+function stripPaletteOverrides(config: PaletteConfig): PaletteConfig {
+  if (!config.extensions || !hasOwn(config.extensions, 'themeOverrides')) {
+    return { ...config, overrides: {} }
+  }
+  const { themeOverrides: _dropped, ...restExtensions } = config.extensions
+  return {
+    ...config,
+    overrides: {},
+    extensions: restExtensions,
+  }
 }
 
 function stableStringify(value: unknown): string {
@@ -484,16 +579,13 @@ function normalizedDelta(value: number | null, target: number): number {
   return value === null || !Number.isFinite(value) ? 0 : clamp(value / target, 0, 1)
 }
 
-/** Evaluates one generated palette using shared contrast and Delta E infrastructure. */
-export function evaluatePaletteCandidate(
-  candidate: PaletteCandidate,
-  config: PaletteConfig,
-  constraintsValue: GenerationConstraints = {},
-  weights: CandidateWeights = SCORING_CONFIGS[1],
-  stage: CandidateEvaluation['stage'] = 'candidate',
-): CandidateEvaluation {
-  const normalizedConfig = validateInputConfig(config)
-  const constraints = normalizeConstraints(constraintsValue)
+function evaluateCandidateV1({
+  candidate,
+  config: normalizedConfig,
+  constraints,
+  weights: safeWeights,
+  stage,
+}: ScoringStrategyInput): CandidateEvaluation {
   const valid = isRecord(candidate.palette)
     && candidate.generationMetadata.engineVersion === 2
     && candidate.generationMetadata.harmonyMode === normalizedConfig.harmonyMode
@@ -550,7 +642,6 @@ export function evaluatePaletteCandidate(
     : 0
   const coherence = valid ? monotonicScore * 0.7 + chromaContinuityScore * 0.3 : 0
 
-  const safeWeights = normalizedWeights(weights)
   const scores: CandidateScores = {
     contrast: roundScore(contrastScore),
     harmony: roundScore(harmony),
@@ -571,15 +662,23 @@ export function evaluatePaletteCandidate(
   if (semantic.some(({ diagnostic }) => diagnostic.status === 'invalid')) constraintFailures.push('one or more semantic pairs are invalid')
   if (constraints.minimumTextContrast !== undefined) {
     const textPairs = contrast.filter(({ diagnostic }) => diagnostic.id.startsWith('text-on-'))
+    const hasFailedVerified = textPairs.some(
+      ({ diagnostic }) =>
+        diagnostic.verificationState === 'verified'
+        && (diagnostic.value === null || diagnostic.value < constraints.minimumTextContrast!),
+    )
     const hasUnverified = textPairs.some(({ diagnostic }) => diagnostic.verificationState !== 'verified')
-    if (hasUnverified) constraintFailures.push('minimumTextContrast could not be verified for every pair')
-    else if (textPairs.some(({ diagnostic }) => diagnostic.value === null || diagnostic.value < constraints.minimumTextContrast!)) {
+    if (hasFailedVerified) {
       constraintFailures.push(`minimumTextContrast ${constraints.minimumTextContrast} was not met`)
     }
+    if (hasUnverified) {
+      constraintFailures.push('minimumTextContrast could not be verified for every pair')
+    }
   }
-  if (constraints.minimumSemanticSeparation !== undefined && semantic.some(({ diagnostic }) =>
-    diagnostic.deltaE === null || diagnostic.deltaE < constraints.minimumSemanticSeparation!,
-  )) {
+  if (
+    constraints.minimumSemanticSeparation !== undefined
+    && semantic.some(({ diagnostic }) => diagnostic.deltaE === null || diagnostic.deltaE < constraints.minimumSemanticSeparation!)
+  ) {
     constraintFailures.push(`minimumSemanticSeparation ${constraints.minimumSemanticSeparation} was not met`)
   }
 
@@ -592,6 +691,81 @@ export function evaluatePaletteCandidate(
     diagnostics,
     stage,
   }
+}
+
+/**
+ * Versioned scoring strategy registry.
+ *
+ * Compatibility contract:
+ * - Candidate generation (`engineVersion`) and scoring (`scoringVersion`) are independent.
+ * - Each scoring version is registered explicitly with its evaluation algorithm and default weights.
+ * - `reproduceIntelligentGeneration()` selects the evaluator matching `metadata.scoringVersion`
+ *   and applies `metadata.scoringWeights`, so historical records remain reproducible even if
+ *   `SCORING_VERSION` or default weights change in future releases.
+ * - Unsupported scoring versions are rejected explicitly with a `TypeError`.
+ */
+export const SCORING_STRATEGIES: Readonly<Record<number, ScoringStrategy>> = Object.freeze({
+  1: Object.freeze({
+    version: 1,
+    defaultWeights: SCORING_CONFIGS[1],
+    evaluate: evaluateCandidateV1,
+  }),
+})
+
+/** All scoring versions supported by the current engine release. */
+export const SUPPORTED_SCORING_VERSIONS: ReadonlySet<number> = new Set(
+  Object.keys(SCORING_STRATEGIES).map(Number),
+)
+
+/** Resolves an explicit scoring strategy by version, rejecting unsupported versions. */
+export function resolveScoringStrategy(
+  scoringVersion: number,
+  strategies: Readonly<Record<number, ScoringStrategy>> = SCORING_STRATEGIES,
+): ScoringStrategy {
+  if (
+    typeof scoringVersion !== 'number'
+    || !Number.isInteger(scoringVersion)
+    || !hasOwn(strategies, scoringVersion)
+  ) {
+    const supported = Object.keys(strategies)
+      .sort((left, right) => Number(left) - Number(right))
+      .join(', ')
+    throw new TypeError(`unsupported scoring version: ${String(scoringVersion)} (supported: ${supported})`)
+  }
+  return strategies[scoringVersion]!
+}
+
+/** Classifies constraint status while keeping unverified P3 measurements distinct from verified passes/failures. */
+export function resolveConstraintStatus(evaluation: CandidateEvaluation): FinalConstraintStatus {
+  if (evaluation.passedConstraints) return 'passed'
+  const hasUnverified = evaluation.constraintFailures.some((failure) => failure.includes('could not be verified'))
+  const hasDefiniteFailure = evaluation.constraintFailures.some((failure) => !failure.includes('could not be verified'))
+  if (hasDefiniteFailure) return 'failed'
+  return hasUnverified ? 'unverified' : 'failed'
+}
+
+/** Evaluates one generated palette using the explicitly selected scoring strategy and shared diagnostics. */
+export function evaluatePaletteCandidate(
+  candidate: PaletteCandidate,
+  config: PaletteConfig,
+  constraintsValue: GenerationConstraints = {},
+  weights?: CandidateWeights,
+  stage: CandidateEvaluation['stage'] = 'candidate',
+  scoringVersion: number = SCORING_VERSION,
+  strategies: Readonly<Record<number, ScoringStrategy>> = SCORING_STRATEGIES,
+): CandidateEvaluation {
+  const strategy = resolveScoringStrategy(scoringVersion, strategies)
+  const normalizedConfig = validateInputConfig(config)
+  const constraints = normalizeConstraints(constraintsValue)
+  const resolvedWeights = weights === undefined ? strategy.defaultWeights : validateWeights(weights)
+  const safeWeights = normalizedWeights(resolvedWeights)
+  return strategy.evaluate({
+    candidate,
+    config: normalizedConfig,
+    constraints,
+    weights: safeWeights,
+    stage,
+  })
 }
 
 /** Excludes hard-constraint failures, then sorts by score and stable candidate ID. */
@@ -611,6 +785,64 @@ export function rankCandidateEvaluations(evaluations: readonly CandidateEvaluati
     const rank = ranks.get(evaluation.candidateId)
     return { ...evaluation, ...(rank !== undefined ? { rank } : { rank: undefined }) }
   })
+}
+
+function materializeThemeMap(
+  palette: GeneratedPalette,
+  userOverrides: Record<string, string>,
+  theme: PaletteMode,
+): Record<string, string> {
+  const materialized: Record<string, string> = {}
+
+  for (const role of SCALE_ROLES) {
+    const baseKey = `${role}.base`
+    // If the user authored a manual `{role}.base` override, keep the role unmaterialized
+    // so `generatePalette` rebuilds that scale from the user's manual base color.
+    if (hasOwn(userOverrides, baseKey)) continue
+
+    materialized[baseKey] = palette[role][500]
+    for (const shade of SHADES) {
+      const key = `${role}.${shade}`
+      if (!hasOwn(userOverrides, key)) materialized[key] = palette[role][shade]
+    }
+  }
+
+  for (const name of SEMANTIC_NAMES) {
+    const key = `semantic.${name}.base`
+    if (!hasOwn(userOverrides, key)) materialized[key] = palette.semantic[name]
+  }
+
+  if (!hasOwn(userOverrides, 'background.base')) {
+    materialized['background.base'] = palette.meta.background
+  }
+
+  // In light mode, `surface` derives from `neutral[50]`. When `neutral.base` or `neutral.50`
+  // is manually overridden, allow `v2.ts` to derive `surface` from the updated `neutral[50]`.
+  const neutral50Overridden = theme === 'light' && (hasOwn(userOverrides, 'neutral.base') || hasOwn(userOverrides, 'neutral.50'))
+  if (!hasOwn(userOverrides, 'surface.base') && !neutral50Overridden) {
+    materialized['surface.base'] = palette.meta.surface
+  }
+
+  return materialized
+}
+
+/**
+ * Materializes the selected candidate's light and dark palettes into `extensions.themeOverrides`
+ * while keeping user-authored `config.overrides` separate and intact.
+ */
+function materializeThemeOverrides(
+  candidateConfig: PaletteConfig,
+  candidateSeed: number,
+  userOverrides: Record<string, string>,
+  primaryMode: PaletteMode,
+  primaryPalette: GeneratedPalette,
+): Record<'light' | 'dark', Record<string, string>> {
+  const lightPalette = primaryMode === 'light' ? primaryPalette : generatePalette(candidateConfig, candidateSeed, 'light')
+  const darkPalette = primaryMode === 'dark' ? primaryPalette : generatePalette(candidateConfig, candidateSeed, 'dark')
+  return {
+    light: materializeThemeMap(lightPalette, userOverrides, 'light'),
+    dark: materializeThemeMap(darkPalette, userOverrides, 'dark'),
+  }
 }
 
 function fingerprintConfig(config: PaletteConfig): string {
@@ -657,11 +889,21 @@ function makeExplanation(
   }
 }
 
+interface InternalGenerationOptions {
+  scoringVersion?: number
+  scoringWeights?: CandidateWeights
+  scoringStrategies?: Readonly<Record<number, ScoringStrategy>>
+}
+
 function generateInternal(
   configValue: PaletteConfig,
   request: GenerationRequest,
-  historicalWeights?: CandidateWeights,
+  options: InternalGenerationOptions = {},
 ): IntelligentGenerationResult {
+  const scoringStrategies = options.scoringStrategies ?? SCORING_STRATEGIES
+  const scoringVersion = options.scoringVersion ?? SCORING_VERSION
+  const strategy = resolveScoringStrategy(scoringVersion, scoringStrategies)
+
   const config = validateInputConfig(configValue)
   const context = normalizeGenerationContext(request.context)
   const profile = generationContextProfile(context)
@@ -676,21 +918,32 @@ function generateInternal(
     throw new RangeError(`candidateCount must be between ${MIN_CANDIDATE_COUNT} and ${MAX_CANDIDATE_COUNT}`)
   }
   const constraints = normalizeConstraints(request.constraints)
-  const weights = historicalWeights ? normalizedWeights(historicalWeights) : profile.weights
+  const weights = options.scoringWeights
+    ? normalizedWeights(validateWeights(options.scoringWeights))
+    : normalizedWeights(context ? profile.weights : strategy.defaultWeights)
   const configFingerprint = fingerprintConfig(config)
+  const cleanBaseConfig = stripPaletteOverrides(config)
   const candidates: RankedPaletteCandidate[] = []
 
   for (let index = 0; index < candidateCount; index += 1) {
     const seed = deriveCandidateSeed(baseSeed, index, context)
-    const candidateConfig = contextualizeConfig(config, seed, context)
-    const candidatePalette = generatePalette({ ...candidateConfig, overrides: {} }, seed, mode)
+    const candidateConfig = contextualizeConfig(cleanBaseConfig, seed, context)
+    const candidatePalette = generatePalette(candidateConfig, seed, mode)
     const candidate: PaletteCandidate = {
       id: `candidate-${String(index + 1).padStart(2, '0')}`,
       seed,
       palette: candidatePalette,
       generationMetadata: { engineVersion: 2, harmonyMode: config.harmonyMode, mode },
     }
-    const evaluation = evaluatePaletteCandidate(candidate, candidateConfig, constraints, weights)
+    const evaluation = evaluatePaletteCandidate(
+      candidate,
+      candidateConfig,
+      constraints,
+      weights,
+      'candidate',
+      scoringVersion,
+      scoringStrategies,
+    )
     candidates.push({ ...candidate, evaluation })
   }
 
@@ -712,7 +965,7 @@ function generateInternal(
     mode,
     context,
     constraints,
-    scoringVersion: SCORING_VERSION,
+    scoringVersion,
     weights,
   })}`
   const metadata: GenerationMetadata = {
@@ -723,7 +976,7 @@ function generateInternal(
     selectedCandidateId,
     candidateCount,
     engineVersion: 2,
-    scoringVersion: SCORING_VERSION,
+    scoringVersion,
     scoringWeights: weights,
     mode,
     configurationFingerprint: configFingerprint,
@@ -735,34 +988,72 @@ function generateInternal(
     return {
       status: 'no-valid-candidate',
       selectedCandidate: null,
+      candidateEvaluation: null,
       candidates: rankedCandidates,
       finalConfig: null,
       finalPalette: null,
       finalEvaluation: null,
+      finalConstraintStatus: null,
       explanation: null,
       metadata,
     }
   }
 
-  // Overrides are intentionally omitted during candidate evaluation and restored only after selection.
-  const candidateConfig = contextualizeConfig(config, chosen.seed, context)
-  const finalConfig: PaletteConfig = { ...config, overrides: { ...config.overrides } }
-  const finalPaletteConfig: PaletteConfig = { ...candidateConfig, overrides: { ...config.overrides } }
-  const finalPalette = generatePalette(finalPaletteConfig, chosen.seed, mode)
-  const finalEvaluation = evaluatePaletteCandidate({ ...chosen, palette: finalPalette }, candidateConfig, constraints, weights, 'post-overrides')
+  // Overrides are omitted during candidate evaluation. After selection, generated light/dark colors
+  // are materialized into `extensions.themeOverrides` while user `overrides` remain distinct and intact,
+  // so `generatePalette(finalConfig, 0, mode)` reproduces `finalPalette` without the candidate seed.
+  const chosenCandidateConfig = contextualizeConfig(cleanBaseConfig, chosen.seed, context)
+  const themeOverrides = materializeThemeOverrides(
+    chosenCandidateConfig,
+    chosen.seed,
+    config.overrides,
+    mode,
+    chosen.palette,
+  )
+  const finalConfig: PaletteConfig = {
+    ...config,
+    engineVersion: 2,
+    overrides: { ...config.overrides },
+    extensions: {
+      ...config.extensions,
+      colorEngineVersion: 2,
+      themeOverrides,
+    },
+  }
+  const finalPalette = generatePalette(finalConfig, 0, mode)
+  const finalEvaluation = evaluatePaletteCandidate(
+    { ...chosen, palette: finalPalette },
+    chosenCandidateConfig,
+    constraints,
+    weights,
+    'post-overrides',
+    scoringVersion,
+    scoringStrategies,
+  )
+  const finalConstraintStatus = resolveConstraintStatus(finalEvaluation)
+
   return {
     status: 'selected',
     selectedCandidate: chosen,
+    candidateEvaluation: chosen.evaluation,
     candidates: rankedCandidates,
     finalConfig,
     finalPalette,
     finalEvaluation,
+    finalConstraintStatus,
     explanation: makeExplanation(chosen, eligible),
     metadata,
   }
 }
 
-/** Generates, evaluates, ranks, explains, and materializes a deterministic set of V2 candidates. */
+/**
+ * Generates, evaluates, ranks, explains, and materializes a deterministic set of V2 candidates.
+ *
+ * When a candidate passes pre-override constraints, `status` is `'selected'`, `finalConfig`
+ * materializes the selected light/dark palette into `extensions.themeOverrides` while preserving
+ * user-authored `overrides`, and `finalEvaluation` / `finalConstraintStatus` report post-override
+ * validity independently without mutating or discarding user overrides.
+ */
 export function generateIntelligentPalette(
   config: PaletteConfig,
   request: GenerationRequest = {},
@@ -770,28 +1061,50 @@ export function generateIntelligentPalette(
   return generateInternal(config, request)
 }
 
-/** Replays a generation from its unchanged saved config and separate generation metadata. */
+/**
+ * Replays a generation from its unchanged saved config and separate generation metadata.
+ *
+ * Historical compatibility: uses `metadata.scoringVersion` and `metadata.scoringWeights` from
+ * the recorded metadata rather than substituting the latest scoring version or weights.
+ */
 export function reproduceIntelligentGeneration(
   configValue: PaletteConfig,
   metadata: GenerationMetadata,
+  scoringStrategies: Readonly<Record<number, ScoringStrategy>> = SCORING_STRATEGIES,
 ): IntelligentGenerationResult {
-  if (metadata.schemaVersion !== 1 || metadata.engineVersion !== 2 || metadata.scoringVersion !== SCORING_VERSION) {
-    throw new TypeError('unsupported generation metadata schema, engine, or scoring version')
+  if (metadata.schemaVersion !== 1 || metadata.engineVersion !== 2) {
+    throw new TypeError('unsupported generation metadata schema or engine version')
+  }
+  resolveScoringStrategy(metadata.scoringVersion, scoringStrategies)
+  const scoringWeights = validateWeights(metadata.scoringWeights)
+  const weightTotal = EVALUATION_DIMENSIONS.reduce((sum, dimension) => sum + scoringWeights[dimension], 0)
+  if (Math.abs(weightTotal - 1) > 1e-9) {
+    throw new TypeError('generation metadata scoringWeights must sum to 1')
   }
   const config = validateInputConfig(configValue)
   if (fingerprintConfig(config) !== metadata.configurationFingerprint) {
     throw new TypeError('saved config does not match the generation metadata fingerprint')
   }
-  const result = generateInternal(config, {
-    seed: metadata.baseSeed,
-    candidateCount: metadata.candidateCount,
-    mode: metadata.mode,
-    context: metadata.context,
-    constraints: metadata.hardConstraints,
-  }, metadata.scoringWeights)
-  if (result.metadata.generationId !== metadata.generationId
+  const result = generateInternal(
+    config,
+    {
+      seed: metadata.baseSeed,
+      candidateCount: metadata.candidateCount,
+      mode: metadata.mode,
+      context: metadata.context,
+      constraints: metadata.hardConstraints,
+    },
+    {
+      scoringVersion: metadata.scoringVersion,
+      scoringWeights,
+      scoringStrategies,
+    },
+  )
+  if (
+    result.metadata.generationId !== metadata.generationId
     || result.metadata.selectedCandidateId !== metadata.selectedCandidateId
-    || result.metadata.candidateSeed !== metadata.candidateSeed) {
+    || result.metadata.candidateSeed !== metadata.candidateSeed
+  ) {
     throw new Error('generation replay did not reproduce the recorded selection')
   }
   return result
@@ -815,27 +1128,25 @@ export function parseGenerationMetadata(value: string | unknown): GenerationMeta
   if (!isRecord(parsed)) throw new TypeError('generation metadata must be an object')
   const context = normalizeGenerationContext(parsed.context)
   const hardConstraints = normalizeConstraints(parsed.hardConstraints)
-  const weightsValue = parsed.scoringWeights
-  if (!isRecord(weightsValue)) throw new TypeError('generation metadata scoringWeights must be an object')
-  const weights: CandidateWeights = {
-    contrast: weightsValue.contrast as number,
-    harmony: weightsValue.harmony as number,
-    distinguishability: weightsValue.distinguishability as number,
-    coherence: weightsValue.coherence as number,
-  }
-  const weightValues: number[] = Object.values(weights)
-  if (weightValues.some((item) => typeof item !== 'number' || !Number.isFinite(item) || item < 0)
-    || Math.abs(weightValues.reduce((sum, item) => sum + (typeof item === 'number' ? item : 0), 0) - 1) > 1e-9) {
+  const weights = validateWeights(parsed.scoringWeights)
+  const weightTotal = EVALUATION_DIMENSIONS.reduce((sum, dimension) => sum + weights[dimension], 0)
+  if (Math.abs(weightTotal - 1) > 1e-9) {
     throw new TypeError('generation metadata scoringWeights must be non-negative and sum to 1')
   }
-  if (parsed.schemaVersion !== 1 || parsed.engineVersion !== 2 || parsed.scoringVersion !== SCORING_VERSION
+  if (
+    parsed.schemaVersion !== 1
+    || parsed.engineVersion !== 2
+    || typeof parsed.scoringVersion !== 'number'
+    || !Number.isInteger(parsed.scoringVersion)
+    || !SUPPORTED_SCORING_VERSIONS.has(parsed.scoringVersion)
     || typeof parsed.generationId !== 'string'
     || !Number.isInteger(parsed.baseSeed) || (parsed.baseSeed as number) < 0 || (parsed.baseSeed as number) > 0xffff_ffff
     || !(parsed.candidateSeed === null || (Number.isInteger(parsed.candidateSeed) && (parsed.candidateSeed as number) >= 0 && (parsed.candidateSeed as number) <= 0xffff_ffff))
     || !(parsed.selectedCandidateId === null || typeof parsed.selectedCandidateId === 'string')
     || !Number.isInteger(parsed.candidateCount) || (parsed.candidateCount as number) < MIN_CANDIDATE_COUNT || (parsed.candidateCount as number) > MAX_CANDIDATE_COUNT
     || (parsed.mode !== 'light' && parsed.mode !== 'dark')
-    || typeof parsed.configurationFingerprint !== 'string' || !/^[0-9a-f]{16}$/.test(parsed.configurationFingerprint)) {
+    || typeof parsed.configurationFingerprint !== 'string' || !/^[0-9a-f]{16}$/.test(parsed.configurationFingerprint)
+  ) {
     throw new TypeError('generation metadata contains unsupported or invalid fields')
   }
   return {
@@ -846,12 +1157,11 @@ export function parseGenerationMetadata(value: string | unknown): GenerationMeta
     selectedCandidateId: parsed.selectedCandidateId as string | null,
     candidateCount: parsed.candidateCount as number,
     engineVersion: 2,
-    scoringVersion: 1,
-    scoringWeights: weights as CandidateWeights,
+    scoringVersion: parsed.scoringVersion,
+    scoringWeights: weights,
     mode: parsed.mode,
     configurationFingerprint: parsed.configurationFingerprint,
     hardConstraints,
     ...(context ? { context } : {}),
   }
 }
-

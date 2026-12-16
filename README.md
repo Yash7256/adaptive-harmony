@@ -105,21 +105,26 @@ const result = generateIntelligentPalette(config, {
 })
 
 if (result.status === 'selected') {
-  result.selectedCandidate // generated candidate and pre-edit evaluation
-  result.finalPalette      // selected palette after validated global overrides
-  result.metadata          // persist separately from PaletteConfig
+  result.selectedCandidate     // generated candidate and pre-edit evaluation
+  result.candidateEvaluation   // explicit candidate-stage evaluation (`stage: 'candidate'`)
+  result.finalConfig           // saved V2 config with materialized light/dark themeOverrides and preserved manual overrides
+  result.finalPalette          // selected palette after validated global overrides (`generatePalette(finalConfig, 0, mode)`)
+  result.finalEvaluation       // post-override evaluation (`stage: 'post-overrides'`)
+  result.finalConstraintStatus // 'passed' | 'failed' | 'unverified'
+  result.metadata              // persist separately from PaletteConfig
 }
 ```
 
 - Supported industries: technology, finance, healthcare, education, ecommerce, gaming, food-beverage, media-entertainment, and travel-hospitality. Supported use cases are SaaS dashboard, marketing website, ecommerce storefront, mobile application, enterprise application, data visualization, landing page, and content platform (use their kebab-case `UseCase` values).
 - Context resolves to documented tone, saturation, contrast, and energy preferences. It changes derived secondary/accent generation inputs, candidate-seed derivation, default candidate count, and ranking weights; it does not substitute industry-specific palettes. With no context, candidate zero uses the same seed and palette as `generatePalette(config, seed, mode)`.
 - Candidate count is bounded from 2 to 12. The default is 5, adjusted to 4 for low-energy contexts and 6 for high-energy contexts. Candidate seeds use a stable 32-bit derivation over the base seed, candidate index, and normalized context.
-- Scoring version 1 normalizes contrast, harmony, distinguishability, and scale-coherence metrics to 0–1 and combines them with weights that sum to 1. Base weights are 0.35, 0.25, 0.20, and 0.20. Context may adjust those weights. Ties resolve by overall score, dimension scores, then candidate ID. Scores are rounded to six decimals.
+- Scoring strategies are registered explicitly by version in `SCORING_STRATEGIES` (currently version `1`, `SUPPORTED_SCORING_VERSIONS`). Scoring version 1 normalizes contrast, harmony, distinguishability, and scale-coherence metrics to 0–1 and combines them with weights that sum to 1 (base weights: 0.35, 0.25, 0.20, and 0.20). `evaluatePaletteCandidate()` and `validateWeights()` reject missing, unexpected, negative, non-finite, or zero-total weight objects; omitting `weights` uses the selected scoring version's default weights. Ties resolve by overall score, dimension scores, then candidate ID. Scores are rounded to six decimals.
 - Invalid palette structure and configured `minimumTextContrast` / `minimumSemanticSeparation` violations are hard constraints. Hard failures receive no rank and cannot be selected. If all candidates fail, the result is `no-valid-candidate`; it does not call a failed candidate accessible or best.
 - Contrast evaluation uses the shared contrast diagnostic and only verified values contribute to the score. Estimated Display P3 contrast is never treated as verified or allowed to satisfy a configured hard contrast constraint. Semantic separation uses the shared OKLab diagnostic. Coherence measures scale lightness ordering and adjacent chroma continuity; these are generation-quality signals, not accessibility claims.
 - Explanations list all four measured score contributions and trade-offs actually present in competing candidates. They are deterministic and do not use an LLM.
-- Existing `PaletteConfig.overrides` are omitted while candidates are evaluated, then restored after selection. `finalEvaluation.stage` labels the post-override evaluation separately from the selected candidate's pre-override evaluation. The returned config contains no seed; `GenerationMetadata` records base/candidate seeds, candidate count, context, mode, V2 engine version, scoring version/weights, and a normalized config fingerprint. Persist metadata beside the palette config through the consuming application; the engine has no persistence dependency. `serializeGenerationMetadata()`, `parseGenerationMetadata()`, and `reproduceIntelligentGeneration()` support that boundary.
-- The shared engine's current validated config has global overrides only. It does not define a theme-specific override schema; light/dark override storage and application remain with the consuming application and are not inferred or redefined here.
+- Existing `PaletteConfig.overrides` are omitted while candidates are evaluated, then preserved untouched on `finalConfig.overrides`. Generated light and dark candidate colors are materialized into `finalConfig.extensions.themeOverrides` (while preserving `{role}.base` compatibility and manual edits), so `generatePalette(finalConfig, 0, mode)` and backend MCP/export consumers reproduce the final light and dark palettes without needing a candidate seed.
+- Candidate eligibility (`candidateEvaluation` / `status`) and post-override validity (`finalEvaluation` / `finalConstraintStatus`) are kept distinct. If manual overrides cause the final palette to fail a constraint or contain unverified contrast for a contrast constraint, `finalConstraintStatus` is `'failed'` or `'unverified'` and `finalEvaluation.constraintFailures` reports the diagnostics while manual overrides remain untouched.
+- `finalConfig` contains no candidate seed; `GenerationMetadata` records base/candidate seeds, candidate count, context, mode, V2 engine version, scoring version/weights, and a normalized config fingerprint. `reproduceIntelligentGeneration()` selects the scoring strategy and weights recorded in `metadata` rather than silently substituting the latest scoring version, and rejects unsupported scoring versions with a `TypeError`.
 
 Run `npm run benchmark:intelligence` to record average, median, and p95 selection times for the default and maximum candidate counts. The benchmark records measurements without an arbitrary timing gate.
 

@@ -7,18 +7,52 @@ import { normalizeColor, oklchInfo, p3String, safeColor } from './gamut'
 import type { GeneratedPalette, PaletteConfig, PaletteMode, ScaleRole } from './types'
 import { SEMANTIC_NAMES, SHADES } from './types'
 
+const SCALE_OVERRIDE_KEY = /^(?:primary|secondary|accent|neutral)\.(?:base|\d+)$/
+
+function resolveV2Overrides(
+  config: PaletteConfig,
+  mode: PaletteMode,
+): { scaleConfig: PaletteConfig; overrides: Record<string, string> } {
+  const rawThemeOverrides = config.extensions?.['themeOverrides']
+  const modeOverrides =
+    rawThemeOverrides && typeof rawThemeOverrides === 'object' && !Array.isArray(rawThemeOverrides)
+      ? (rawThemeOverrides as Record<string, unknown>)[mode]
+      : undefined
+  const themeMap: Record<string, string> = {}
+
+  if (modeOverrides && typeof modeOverrides === 'object' && !Array.isArray(modeOverrides)) {
+    for (const [key, value] of Object.entries(modeOverrides)) {
+      // Role .base inside themeOverrides is a scalar alias, never a scale rebuild trigger.
+      if (/^(?:primary|secondary|accent|neutral)\.base$/.test(key)) continue
+      // When the user authored a manual {role}.base override, do not let materialized
+      // theme shades overwrite the scale rebuilt from that manual base.
+      const role = key.split('.')[0]
+      if (role && SCALE_OVERRIDE_KEY.test(key) && `${role}.base` in config.overrides) continue
+      const normalized = normalizeColor(value)
+      if (normalized) themeMap[key] = normalized
+    }
+  }
+
+  const overrides = { ...themeMap, ...config.overrides }
+  return {
+    scaleConfig: { ...config, overrides },
+    overrides,
+  }
+}
+
 function generatePaletteV2Gamut(
   config: PaletteConfig,
   seed: number,
   mode: PaletteMode,
   gamut: 'srgb' | 'p3',
 ): GeneratedPalette {
+  const { scaleConfig, overrides } = resolveV2Overrides(config, mode)
   const primaryBase = safeColor(config.baseColors.primary)
   const primaryHue = oklchInfo(primaryBase).h
   const bases = deriveBasesV2(config, seed)
   const neutralBase = deriveNeutralV2(primaryBase, config.neutralTint, seed)
   const dark = mode === 'dark' ? darkSurfaces(primaryBase) : null
-  const background = dark?.background ?? '#ffffff'
+  const background = normalizeColor(overrides['background.base']) ?? dark?.background ?? '#ffffff'
   const darkChroma = mode === 'dark' ? 0.85 : 1
   const contrastTargets = mode === 'dark' ? { 50: 4.5, 100: 3 } : { 500: 3, 600: 4.5 }
 
@@ -79,15 +113,15 @@ function generatePaletteV2Gamut(
     neutral: builders.neutral(neutralBase),
   }
 
-  const primary = applyScaleOverrides(generated.primary, 'primary', config, builders.primary)
-  const secondary = applyScaleOverrides(generated.secondary, 'secondary', config, builders.secondary)
-  const accent = applyScaleOverrides(generated.accent, 'accent', config, builders.accent)
-  const neutral = applyScaleOverrides(generated.neutral, 'neutral', config, builders.neutral)
+  const primary = applyScaleOverrides(generated.primary, 'primary', scaleConfig, builders.primary)
+  const secondary = applyScaleOverrides(generated.secondary, 'secondary', scaleConfig, builders.secondary)
+  const accent = applyScaleOverrides(generated.accent, 'accent', scaleConfig, builders.accent)
+  const neutral = applyScaleOverrides(generated.neutral, 'neutral', scaleConfig, builders.neutral)
 
   const generatedSemantic = generateSemanticV2(config, seed, darkChroma)
   const semantic = {} as GeneratedPalette['semantic']
   for (const name of SEMANTIC_NAMES) {
-    semantic[name] = normalizeColor(config.overrides[`semantic.${name}.base`]) ?? generatedSemantic[name]
+    semantic[name] = normalizeColor(overrides[`semantic.${name}.base`]) ?? generatedSemantic[name]
   }
 
   return {
@@ -109,7 +143,7 @@ function generatePaletteV2Gamut(
       contrastMode: 'wcag',
       seed,
       background,
-      surface: dark?.surface ?? neutral[50],
+      surface: normalizeColor(overrides['surface.base']) ?? dark?.surface ?? neutral[50],
     },
   }
 }
