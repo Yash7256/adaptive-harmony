@@ -1,4 +1,5 @@
 import { validateConfig } from './config'
+import { configFailureDiagnostic, PaletteEngineError, toPaletteFailureDiagnostic } from './failures'
 import {
   diagnoseContrastPairs,
   diagnoseSemanticDistinction,
@@ -168,6 +169,7 @@ export type IntelligentGenerationResult =
     }
   | {
       status: 'no-valid-candidate'
+      diagnostic: import('./failures').PaletteFailureDiagnostic
       selectedCandidate: null
       candidateEvaluation: null
       candidates: RankedPaletteCandidate[]
@@ -462,11 +464,36 @@ function normalizeConstraints(value: unknown): GenerationConstraints {
 
 function validateInputConfig(value: PaletteConfig): PaletteConfig {
   const result = validateConfig(value)
-  if (!result.valid) throw new TypeError(`invalid generation config: ${result.errors.join('; ')}`)
+  if (!result.valid) {
+    const diagnostic = configFailureDiagnostic(result.errors)
+    throw new PaletteEngineError(diagnostic)
+  }
   if (resolveEngineVersion(result.config) !== 2) {
-    throw new TypeError('intelligent candidate generation requires an explicit V2 config; legacy V1 generation is unchanged')
+    throw new PaletteEngineError({
+      schemaVersion: 1,
+      code: 'PALETTE_UNSUPPORTED_ENGINE_VERSION',
+      category: 'version-failure',
+      message: 'intelligent candidate generation requires an explicit V2 config; legacy V1 generation is unchanged',
+      stage: 'configuration-resolution',
+      engineVersion: 1,
+      recoverable: true,
+      suggestedAction: 'Select engineVersion 2 to generate candidate palettes.',
+    })
   }
   return result.config
+}
+
+function throwStageFailure(error: unknown, stage: 'candidate-generation' | 'candidate-evaluation' | 'ranking' | 'materialization' | 'final-validation', candidateId?: string): never {
+  if (error instanceof PaletteEngineError) throw error
+  const category = stage === 'ranking'
+    ? 'ranking-failure'
+    : stage === 'materialization'
+      ? 'materialization-failure'
+      : stage === 'final-validation'
+        ? 'final-validation-failure'
+        : 'candidate-failure'
+  const diagnostic = toPaletteFailureDiagnostic(error, { stage, engineVersion: 2, category, ...(candidateId ? { candidateId } : {}) })
+  throw new PaletteEngineError(diagnostic, error)
 }
 
 function stripPaletteOverrides(config: PaletteConfig): PaletteConfig {
@@ -928,26 +955,42 @@ function generateInternal(
   for (let index = 0; index < candidateCount; index += 1) {
     const seed = deriveCandidateSeed(baseSeed, index, context)
     const candidateConfig = contextualizeConfig(cleanBaseConfig, seed, context)
-    const candidatePalette = generatePalette(candidateConfig, seed, mode)
+    const candidateId = `candidate-${String(index + 1).padStart(2, '0')}`
+    let candidatePalette: GeneratedPalette
+    try {
+      candidatePalette = generatePalette(candidateConfig, seed, mode)
+    } catch (error) {
+      throwStageFailure(error, 'candidate-generation', candidateId)
+    }
     const candidate: PaletteCandidate = {
-      id: `candidate-${String(index + 1).padStart(2, '0')}`,
+      id: candidateId,
       seed,
       palette: candidatePalette,
       generationMetadata: { engineVersion: 2, harmonyMode: config.harmonyMode, mode },
     }
-    const evaluation = evaluatePaletteCandidate(
-      candidate,
-      candidateConfig,
-      constraints,
-      weights,
-      'candidate',
-      scoringVersion,
-      scoringStrategies,
-    )
+    let evaluation: CandidateEvaluation
+    try {
+      evaluation = evaluatePaletteCandidate(
+        candidate,
+        candidateConfig,
+        constraints,
+        weights,
+        'candidate',
+        scoringVersion,
+        scoringStrategies,
+      )
+    } catch (error) {
+      throwStageFailure(error, 'candidate-evaluation', candidate.id)
+    }
     candidates.push({ ...candidate, evaluation })
   }
 
-  const rankedEvaluations = rankCandidateEvaluations(candidates.map(({ evaluation }) => evaluation))
+  let rankedEvaluations: CandidateEvaluation[]
+  try {
+    rankedEvaluations = rankCandidateEvaluations(candidates.map(({ evaluation }) => evaluation))
+  } catch (error) {
+    throwStageFailure(error, 'ranking')
+  }
   const evaluationById = new Map(rankedEvaluations.map((evaluation) => [evaluation.candidateId, evaluation]))
   const rankedCandidates = candidates.map((candidate) => ({ ...candidate, evaluation: evaluationById.get(candidate.id)! }))
   const eligible = rankedCandidates
@@ -985,8 +1028,45 @@ function generateInternal(
   }
 
   if (!chosen) {
+    const failedConstraints = [...new Set(rankedCandidates.flatMap(({ evaluation }) => evaluation.constraintFailures))]
+    const verificationState = rankedCandidates.some(({ evaluation }) => evaluation.diagnostics.some(({ diagnostic }) => diagnostic.verificationState === 'estimated'))
+      ? 'estimated' as const
+      : 'verified' as const
+    const candidateDiagnostics = rankedCandidates.flatMap(({ evaluation }) => evaluation.diagnostics)
+    const textContrastValues = candidateDiagnostics.flatMap((entry) =>
+      entry.kind === 'contrast' && entry.diagnostic.id.startsWith('text-on-') && entry.diagnostic.verificationState === 'verified' && entry.diagnostic.value !== null
+        ? [entry.diagnostic.value]
+        : [],
+    )
+    const semanticSeparationValues = candidateDiagnostics.flatMap((entry) =>
+      entry.kind === 'semantic' && entry.diagnostic.deltaE !== null ? [entry.diagnostic.deltaE] : [],
+    )
+    const constraint = constraints.minimumTextContrast !== undefined
+      ? { name: 'minimumTextContrast', ...(textContrastValues.length ? { actual: Math.min(...textContrastValues) } : {}), required: constraints.minimumTextContrast }
+      : constraints.minimumSemanticSeparation !== undefined
+        ? { name: 'minimumSemanticSeparation', ...(semanticSeparationValues.length ? { actual: Math.min(...semanticSeparationValues) } : {}), required: constraints.minimumSemanticSeparation }
+        : undefined
+    const diagnostic: import('./failures').PaletteFailureDiagnostic = {
+      schemaVersion: 1,
+      code: 'PALETTE_CANDIDATES_REJECTED',
+      category: 'candidate-failure',
+      message: verificationState === 'estimated'
+        ? 'No palette option satisfied the constraints with verified measurements.'
+        : 'No palette option satisfied the configured hard constraints.',
+      stage: 'selection',
+      engineVersion: 2,
+      candidateCount: rankedCandidates.length,
+      ...(failedConstraints.length ? { constraintFailures: failedConstraints } : {}),
+      ...(verificationState ? { verificationState } : {}),
+      ...(constraint ? { constraint } : {}),
+      recoverable: true,
+      suggestedAction: verificationState === 'estimated'
+        ? 'Use colors whose contrast can be verified in sRGB or adjust the constraints; estimated values are not accessibility passes.'
+        : 'Relax one or more hard constraints and generate again. Scoring preferences do not override hard constraints.',
+    }
     return {
       status: 'no-valid-candidate',
+      diagnostic,
       selectedCandidate: null,
       candidateEvaluation: null,
       candidates: rankedCandidates,
@@ -1003,13 +1083,18 @@ function generateInternal(
   // are materialized into `extensions.themeOverrides` while user `overrides` remain distinct and intact,
   // so `generatePalette(finalConfig, 0, mode)` reproduces `finalPalette` without the candidate seed.
   const chosenCandidateConfig = contextualizeConfig(cleanBaseConfig, chosen.seed, context)
-  const themeOverrides = materializeThemeOverrides(
-    chosenCandidateConfig,
-    chosen.seed,
-    config.overrides,
-    mode,
-    chosen.palette,
-  )
+  let themeOverrides: Record<'light' | 'dark', Record<string, string>>
+  try {
+    themeOverrides = materializeThemeOverrides(
+      chosenCandidateConfig,
+      chosen.seed,
+      config.overrides,
+      mode,
+      chosen.palette,
+    )
+  } catch (error) {
+    throwStageFailure(error, 'materialization', chosen.id)
+  }
   const finalConfig: PaletteConfig = {
     ...config,
     engineVersion: 2,
@@ -1020,16 +1105,22 @@ function generateInternal(
       themeOverrides,
     },
   }
-  const finalPalette = generatePalette(finalConfig, 0, mode)
-  const finalEvaluation = evaluatePaletteCandidate(
-    { ...chosen, palette: finalPalette },
-    chosenCandidateConfig,
-    constraints,
-    weights,
-    'post-overrides',
-    scoringVersion,
-    scoringStrategies,
-  )
+  let finalPalette: GeneratedPalette
+  let finalEvaluation: CandidateEvaluation
+  try {
+    finalPalette = generatePalette(finalConfig, 0, mode)
+    finalEvaluation = evaluatePaletteCandidate(
+      { ...chosen, palette: finalPalette },
+      chosenCandidateConfig,
+      constraints,
+      weights,
+      'post-overrides',
+      scoringVersion,
+      scoringStrategies,
+    )
+  } catch (error) {
+    throwStageFailure(error, 'final-validation', chosen.id)
+  }
   const finalConstraintStatus = resolveConstraintStatus(finalEvaluation)
 
   return {

@@ -20,6 +20,10 @@ describe('stable generation failure diagnostics', () => {
       code: 'PALETTE_UNSUPPORTED_ENGINE_VERSION',
       category: 'version-failure',
     })
+    expect(configFailureDiagnostic(['harmonyMode must be a supported harmony mode'])).toMatchObject({
+      code: 'PALETTE_UNSUPPORTED_CONFIGURATION',
+      category: 'unsupported-configuration',
+    })
   })
 
   it('keeps parseConfig messages compatible while exposing structured diagnostics', () => {
@@ -37,7 +41,7 @@ describe('stable generation failure diagnostics', () => {
     } catch (error) {
       expect(error).toBeInstanceOf(PaletteEngineError)
       expect(error).toMatchObject({
-        message: expect.stringContaining('Invalid design system config:'),
+        message: 'The palette configuration is invalid.',
         diagnostic: { code: 'PALETTE_INVALID_INPUT', stage: 'input-validation' },
       })
     }
@@ -47,7 +51,7 @@ describe('stable generation failure diagnostics', () => {
     const internal = new Error('DB_PASSWORD=private; /srv/secret.ts:42')
     const diagnostic = toPaletteFailureDiagnostic(internal, { stage: 'candidate-generation', engineVersion: 2 })
     expect(diagnostic).toMatchObject({
-      code: 'PALETTE_GENERATION_FAILED',
+      code: 'PALETTE_UNEXPECTED_FAILURE',
       category: 'generation-failure',
       stage: 'candidate-generation',
       engineVersion: 2,

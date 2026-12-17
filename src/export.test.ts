@@ -6,6 +6,7 @@ import {
   exportPalette,
   exportTailwindV4,
   generatePalette,
+  PaletteEngineError,
   type PaletteConfig,
 } from './index'
 
@@ -21,6 +22,18 @@ const config: PaletteConfig = {
 }
 
 describe('engine exports', () => {
+  it('maps unexpected serialization failures to a safe export diagnostic', () => {
+    expect(() => exportPalette(null as never, 'css')).toThrow(PaletteEngineError)
+    try {
+      exportPalette(null as never, 'css')
+    } catch (error) {
+      expect(error).toMatchObject({ diagnostic: {
+        code: 'PALETTE_UNEXPECTED_FAILURE', category: 'export-failure', stage: 'export', engineVersion: 2,
+      } })
+      expect(JSON.stringify((error as PaletteEngineError).diagnostic)).not.toContain('TypeError')
+    }
+  })
+
   it('writes CSS variables with hex fallback and layered @supports values', () => {
     const palette = generatePalette(config)
     const css = exportCss(palette)
