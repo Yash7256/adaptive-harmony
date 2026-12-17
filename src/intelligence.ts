@@ -71,6 +71,8 @@ export interface GenerationRequest {
   mode?: PaletteMode
   context?: GenerationContext
   constraints?: GenerationConstraints
+  /** Choose a generated candidate by its stable id, after constraints are applied. */
+  selectedCandidateId?: string
 }
 
 export interface PaletteCandidate {
@@ -996,7 +998,15 @@ function generateInternal(
   const eligible = rankedCandidates
     .filter((candidate) => candidate.evaluation.passedConstraints)
     .sort((left, right) => left.evaluation.rank! - right.evaluation.rank!)
-  const chosen = eligible[0]
+  if (request.selectedCandidateId !== undefined && typeof request.selectedCandidateId !== 'string') {
+    throw new TypeError('selectedCandidateId must be a candidate id')
+  }
+  const chosen = request.selectedCandidateId
+    ? eligible.find((candidate) => candidate.id === request.selectedCandidateId)
+    : eligible[0]
+  if (request.selectedCandidateId && !chosen) {
+    throw new RangeError('selectedCandidateId must refer to a candidate that passed the configured constraints')
+  }
   const selectedCandidateId = chosen?.id ?? null
   const selectedSeed = chosen?.seed ?? null
   const generationId = `generation-${stableFingerprint({
@@ -1184,6 +1194,7 @@ export function reproduceIntelligentGeneration(
       mode: metadata.mode,
       context: metadata.context,
       constraints: metadata.hardConstraints,
+      ...(metadata.selectedCandidateId ? { selectedCandidateId: metadata.selectedCandidateId } : {}),
     },
     {
       scoringVersion: metadata.scoringVersion,

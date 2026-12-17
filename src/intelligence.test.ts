@@ -245,6 +245,33 @@ describe('candidate quality evaluation and ranking', () => {
     }
     expect(first.explanation.tradeoffs.every((tradeoff) => /scored higher|ranked lower overall/.test(tradeoff))).toBe(true)
   })
+
+  it('selects a requested eligible candidate and reproduces that choice from metadata', () => {
+    const source = config()
+    const request = { seed: 808, candidateCount: 5 }
+    const ranked = generateIntelligentPalette(source, request)
+    expect(ranked.status).toBe('selected')
+    if (ranked.status !== 'selected') return
+
+    const alternate = ranked.candidates.find((candidate) =>
+      candidate.id !== ranked.selectedCandidate.id && candidate.evaluation.passedConstraints,
+    )!
+    const selected = generateIntelligentPalette(source, { ...request, selectedCandidateId: alternate.id })
+    expect(selected.status).toBe('selected')
+    if (selected.status !== 'selected') return
+    expect(selected.selectedCandidate.id).toBe(alternate.id)
+    expect(selected.metadata.selectedCandidateId).toBe(alternate.id)
+
+    const metadata = parseGenerationMetadata(serializeGenerationMetadata(selected.metadata))
+    const replay = reproduceIntelligentGeneration(source, metadata)
+    expect(replay.selectedCandidate.id).toBe(alternate.id)
+
+    expect(() => generateIntelligentPalette(source, { ...request, selectedCandidateId: 'missing' })).toThrow(RangeError)
+    expect(() => generateIntelligentPalette(source, {
+      ...request,
+      selectedCandidateId: 1 as unknown as string,
+    })).toThrow(TypeError)
+  })
 })
 
 describe('override preservation and generation metadata', () => {
