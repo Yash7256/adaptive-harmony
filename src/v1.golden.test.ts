@@ -37,4 +37,22 @@ describe('v1 golden snapshots', () => {
     }
     expect(generatePalette(config).engineVersion).toBe(1)
   })
+
+  it('ignores the regeneration seed extension for V1 palettes', () => {
+    const config: PaletteConfig = {
+      schemaVersion: 1,
+      engineVersion: 1,
+      baseColors: { primary: '#ff6a00', secondary: null, accent: null },
+      harmonyMode: 'analogous',
+      overrides: {},
+      locks: [],
+      themeModes: { light: true, dark: true },
+      neutralTint: 'warm',
+    }
+
+    expect(generatePalette({
+      ...config,
+      extensions: { colorEngineVersion: 1, generationSeed: 29 },
+    })).toEqual(generatePalette(config))
+  })
 })
