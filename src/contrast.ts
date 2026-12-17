@@ -1,5 +1,5 @@
 import { converter, wcagContrast } from 'culori'
-import { hexFromOklch, normalizeHue, safeColor } from './gamut'
+import { hexFromOklch, normalizeHue, parseColor, safeColor } from './gamut'
 import type {
   ColorSelection,
   ContrastCheck,
@@ -22,18 +22,25 @@ function linearChannel(channel: number): number {
 }
 
 export function relativeLuminance(value: string): number {
+  if (!parseColor(value)) throw new TypeError('Contrast color must be valid.')
   const rgb = toRgb(safeColor(value))
-  if (!rgb) return 0
+  if (!rgb) throw new TypeError('Contrast color must be valid.')
   return (
-    0.2126729 * linearChannel(rgb.r ?? 0) +
-    0.7151522 * linearChannel(rgb.g ?? 0) +
-    0.072175 * linearChannel(rgb.b ?? 0)
+    0.2126 * linearChannel(rgb.r ?? 0) +
+    0.7152 * linearChannel(rgb.g ?? 0) +
+    0.0722 * linearChannel(rgb.b ?? 0)
   )
 }
 
 export function wcagRatio(foreground: string, background: string): number {
+  if (!parseColor(foreground) || !parseColor(background)) {
+    throw new TypeError('Contrast foreground and background colors must be valid.')
+  }
   const ratio = wcagContrast(safeColor(foreground), safeColor(background))
-  return typeof ratio === 'number' && Number.isFinite(ratio) ? ratio : 1
+  if (typeof ratio !== 'number' || !Number.isFinite(ratio)) {
+    throw new TypeError('Contrast ratio could not be calculated for the supplied colors.')
+  }
+  return ratio
 }
 
 /** Signed APCA Lc value. Positive means the foreground is lighter than the background. */
