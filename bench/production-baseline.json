@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-17",
+  "note": "Informational local baseline; machine-specific measurements are not enforced as CI thresholds.",
+  "runtime": {
+    "node": "v26.13.1",
+    "platform": "win32",
+    "arch": "x64"
+  },
+  "measurements": [
+    {
+      "benchmark": "palette-generation-v2",
+      "warmupIterations": 25,
+      "iterationsPerSample": 50,
+      "sampleCount": 15,
+      "summaryMsPerOperation": {
+        "min": 7.386718,
+        "median": 10.21095,
+        "p95": 12.525132,
+        "max": 12.525132,
+        "mean": 10.249119
+      },
+      "samplesMsPerOperation": [10.1728, 9.511252, 9.312576, 8.33487, 12.046536, 12.013202, 12.525132, 11.149686, 11.106038, 11.784862, 10.21095, 8.463828, 8.251868, 7.386718, 11.466462]
+    },
+    {
+      "benchmark": "intelligent-palette-selection",
+      "scenario": "default",
+      "candidateCount": 5,
+      "seed": 101,
+      "context": { "industry": "technology" },
+      "warmupIterations": 10,
+      "iterationsPerSample": 5,
+      "sampleCount": 15,
+      "summaryMsPerOperation": {
+        "min": 49.7899,
+        "median": 50.69832,
+        "p95": 53.06594,
+        "max": 53.06594,
+        "mean": 51.151044
+      },
+      "samplesMsPerOperation": [50.9971, 51.19038, 52.17876, 50.69832, 50.40166, 50.33314, 50.51598, 52.65084, 51.94644, 50.5963, 50.28226, 49.90282, 52.71582, 49.7899, 53.06594]
+    },
+    {
+      "benchmark": "intelligent-palette-selection",
+      "scenario": "maximum",
+      "candidateCount": 12,
+      "seed": 101,
+      "context": { "industry": "technology" },
+      "warmupIterations": 10,
+      "iterationsPerSample": 5,
+      "sampleCount": 15,
+      "summaryMsPerOperation": {
+        "min": 98.449219,
+        "median": 99.6842,
+        "p95": 157.68102,
+        "max": 157.68102,
+        "mean": 107.636347
+      },
+      "samplesMsPerOperation": [98.89884, 99.6842, 98.449219, 100.01462, 99.29616, 109.52142, 101.28748, 98.9549, 98.82118, 99.98778, 100.22724, 99.02578, 98.9248, 153.77056, 157.68102]
+    }
+  ]
+}

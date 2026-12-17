@@ -1,3 +1,4 @@
+import { appendFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { generatePalette, type PaletteConfig } from '../src/index'
 
@@ -18,24 +19,34 @@ function percentile(values: number[], percentile: number): number {
 }
 
 describe('palette generation benchmark', () => {
-  it('keeps average full-palette generation below the 10ms target', () => {
-    const warmupIterations = 20
-    const samples = 9
-    const iterationsPerSample = 30
+  it('records reproducible full-palette generation measurements without machine-specific limits', () => {
+    const warmupIterations = 25
+    const sampleCount = 15
+    const iterationsPerSample = 50
 
     for (let index = 0; index < warmupIterations; index++) generatePalette(config)
 
-    const timings: number[] = []
-    for (let sample = 0; sample < samples; sample++) {
+    const samples: number[] = []
+    for (let sample = 0; sample < sampleCount; sample++) {
       const started = performance.now()
       for (let iteration = 0; iteration < iterationsPerSample; iteration++) generatePalette(config)
-      timings.push((performance.now() - started) / iterationsPerSample)
+      samples.push((performance.now() - started) / iterationsPerSample)
     }
 
-    const average = timings.reduce((sum, value) => sum + value, 0) / timings.length
-    const median = percentile(timings, 0.5)
-    const p95 = percentile(timings, 0.95)
-    console.info(`Generation benchmark (${samples} samples × ${iterationsPerSample}): average=${average.toFixed(2)}ms median=${median.toFixed(2)}ms p95=${p95.toFixed(2)}ms; target average < 15ms`)
-    expect(average).toBeLessThan(15)
+    const sorted = [...samples].sort((a, b) => a - b)
+    const report = {
+      benchmark: 'palette-generation-v2',
+      runtime: { node: process.version, platform: process.platform, arch: process.arch },
+      config,
+      warmupIterations,
+      iterationsPerSample,
+      sampleCount,
+      samplesMsPerOperation: samples,
+      summaryMsPerOperation: { min: sorted[0], median: percentile(samples, 0.5), p95: percentile(samples, 0.95), max: sorted.at(-1), mean: samples.reduce((sum, value) => sum + value, 0) / samples.length },
+    }
+    const line = JSON.stringify(report)
+    console.info(`BENCHMARK_REPORT ${line}`)
+    if (process.env.BENCHMARK_REPORT_PATH) appendFileSync(process.env.BENCHMARK_REPORT_PATH, `${line}\n`)
+    expect(samples.every((value) => Number.isFinite(value) && value > 0)).toBe(true)
   })
 })

@@ -1,5 +1,14 @@
 export * from './types'
 export {
+  PaletteEngineError,
+  configFailureDiagnostic,
+  toPaletteFailureDiagnostic,
+  type PaletteFailureCategory,
+  type PaletteFailureCode,
+  type PaletteFailureDiagnostic,
+  type PaletteFailureStage,
+} from './failures'
+export {
   MAX_CONFIG_BYTES,
   parseConfig,
   validateConfig,

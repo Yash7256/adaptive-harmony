@@ -1,4 +1,5 @@
 import type { HarmonyMode, NeutralTint, PaletteConfig } from './types'
+import { configFailureDiagnostic, PaletteEngineError } from './failures'
 
 export const MAX_CONFIG_BYTES = 20_480
 const MAX_OVERRIDES = 256
@@ -193,6 +194,6 @@ export function validateConfig(value: unknown): ConfigValidationResult {
 
 export function parseConfig(value: unknown): PaletteConfig {
   const result = validateConfig(value)
-  if (!result.valid) throw new Error(`Invalid design system config: ${result.errors.join('; ')}`)
+  if (!result.valid) throw new PaletteEngineError(configFailureDiagnostic(result.errors))
   return result.config
 }
