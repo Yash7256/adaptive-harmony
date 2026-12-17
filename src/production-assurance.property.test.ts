@@ -17,6 +17,8 @@ import {
   p3FromOklch,
   parseColor,
   parseColorValue,
+  parseConfig,
+  PaletteEngineError,
   SHADES,
   type HarmonyMode,
   type PaletteConfig,
@@ -176,24 +178,81 @@ describe('production assurance property coverage', () => {
     }), { seed: PROPERTY_SEED + 2, numRuns: 75, verbose: 2 })
   })
 
-  it('enforces theme override and global precedence without contaminating the other theme', () => {
-    const color = normalizeColor
-    fc.assert(fc.property(hex, hex, hex, (global, light, dark) => {
-      const globalColor = color(global)!
-      const lightColor = color(light)!
-      const darkColor = color(dark)!
+  it('applies light overrides only to the light theme', () => {
+    fc.assert(fc.property(hex, fc.constantFrom(...harmonies), (color, harmony) => {
+      const selected = normalizeColor(color)!
+      const base = configFor({ primary: '#3a71c1', harmony })
+      const actual = configFor({ primary: '#3a71c1', harmony, lightOverrides: { 'primary.600': selected } })
+      expect(generatePalette(actual, 19, 'light').primary[600]).toBe(selected)
+      expect(generatePalette(actual, 19, 'dark')).toEqual(generatePalette(base, 19, 'dark'))
+      expect(generatePalette(actual, 19, 'light').accent[500]).toBe(generatePalette(base, 19, 'light').accent[500])
+    }), { seed: PROPERTY_SEED + 3, numRuns: 60, verbose: 2 })
+  })
+
+  it('applies dark overrides only to the dark theme', () => {
+    fc.assert(fc.property(hex, fc.constantFrom(...harmonies), (color, harmony) => {
+      const selected = normalizeColor(color)!
+      const base = configFor({ primary: '#3a71c1', harmony })
+      const actual = configFor({ primary: '#3a71c1', harmony, darkOverrides: { 'primary.600': selected } })
+      expect(generatePalette(actual, 19, 'dark').primary[600]).toBe(selected)
+      expect(generatePalette(actual, 19, 'light')).toEqual(generatePalette(base, 19, 'light'))
+      expect(generatePalette(actual, 19, 'dark').accent[500]).toBe(generatePalette(base, 19, 'dark').accent[500])
+    }), { seed: PROPERTY_SEED + 4, numRuns: 60, verbose: 2 })
+  })
+
+  it('keeps distinct light and dark values for the same override path', () => {
+    fc.assert(fc.property(hex, hex, fc.constantFrom(...harmonies), (light, dark, harmony) => {
+      const lightColor = normalizeColor(light)!
+      const darkColor = normalizeColor(dark)!
+      const config = configFor({ primary: '#3a71c1', harmony, lightOverrides: { 'secondary.300': lightColor }, darkOverrides: { 'secondary.300': darkColor } })
+      expect(generatePalette(config, 19, 'light').secondary[300]).toBe(lightColor)
+      expect(generatePalette(config, 19, 'dark').secondary[300]).toBe(darkColor)
+    }), { seed: PROPERTY_SEED + 5, numRuns: 60, verbose: 2 })
+  })
+
+  it('gives global overrides precedence over theme-specific values', () => {
+    fc.assert(fc.property(hex, hex, hex, fc.constantFrom(...harmonies), (global, light, dark, harmony) => {
+      const globalColor = normalizeColor(global)!
       const config = configFor({
-        primary: '#3a71c1', harmony: 'triadic',
+        primary: '#3a71c1', harmony,
         overrides: { 'primary.600': globalColor, 'semantic.success.base': globalColor },
-        lightOverrides: { 'primary.600': lightColor, 'semantic.success.base': lightColor },
-        darkOverrides: { 'primary.600': darkColor, 'semantic.success.base': darkColor },
+        lightOverrides: { 'primary.600': normalizeColor(light)!, 'semantic.success.base': normalizeColor(light)! },
+        darkOverrides: { 'primary.600': normalizeColor(dark)!, 'semantic.success.base': normalizeColor(dark)! },
       })
       for (const mode of ['light', 'dark'] as const) {
         const generated = generatePalette(config, 19, mode)
         expect(generated.primary[600]).toBe(globalColor)
         expect(generated.semantic.success).toBe(globalColor)
       }
-    }), { seed: PROPERTY_SEED + 3, numRuns: 80, verbose: 2 })
+    }), { seed: PROPERTY_SEED + 6, numRuns: 80, verbose: 2 })
+  })
+
+  it('rebuilds a role scale from its explicit manual base override', () => {
+    fc.assert(fc.property(hex, hex, fc.constantFrom(...harmonies), (primary, manualBase, harmony) => {
+      const baseColor = normalizeColor(primary)!
+      const manualColor = normalizeColor(manualBase)!
+      const config = configFor({
+        primary: baseColor, harmony, overrides: { 'primary.base': manualColor },
+        lightOverrides: { 'primary.700': '#112233' }, darkOverrides: { 'primary.700': '#445566' },
+      })
+      const rebuilt = configFor({ primary: baseColor, harmony, overrides: { 'primary.base': manualColor } })
+      for (const mode of ['light', 'dark'] as const) {
+        expect(generatePalette(config, 19, mode).primary).toEqual(generatePalette(rebuilt, 19, mode).primary)
+      }
+    }), { seed: PROPERTY_SEED + 7, numRuns: 50, verbose: 2 })
+  })
+
+  it('turns generated malformed theme overrides into stable diagnostics', () => {
+    fc.assert(fc.property(fc.constantFrom('nope', '#12', 'rgb(0,0,0)'), fc.constantFrom('light', 'dark'), (badColor, theme) => {
+      const raw = configFor({ primary: '#3a71c1', harmony: 'analogous' })
+      raw.extensions = { colorEngineVersion: 2, themeOverrides: { [theme]: { 'primary.500': badColor } } }
+      expect(() => parseConfig(raw)).toThrow(PaletteEngineError)
+      try {
+        parseConfig(raw)
+      } catch (error) {
+        expect(error).toMatchObject({ diagnostic: { code: 'PALETTE_INVALID_OVERRIDE', category: 'override-failure', tokenPath: `${theme}.primary.500` } })
+      }
+    }), { seed: PROPERTY_SEED + 8, numRuns: 20, verbose: 2 })
   })
 
   it('keeps valid but infeasible contrast constraints distinct from invalid input', () => {

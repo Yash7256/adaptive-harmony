@@ -11,6 +11,7 @@ export {
 export {
   MAX_CONFIG_BYTES,
   parseConfig,
+  validateV2ThemeOverrides,
   validateConfig,
   type ConfigValidationResult,
 } from './config'

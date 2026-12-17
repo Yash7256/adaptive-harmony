@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { parseConfig, validateConfig } from './config'
+import { PaletteEngineError } from './failures'
 import { resolveEngineVersion } from './palette'
+import { generatePalette } from './palette'
 
 const frontendConfig = {
   schemaVersion: 1,
@@ -68,5 +70,47 @@ describe('shared config schema', () => {
   it('accepts matching versions and rejects conflicts', () => {
     expect(validateConfig({ ...frontendConfig, engineVersion: 2, extensions: { colorEngineVersion: 2 } }).valid).toBe(true)
     expect(validateConfig({ ...frontendConfig, engineVersion: 1, extensions: { colorEngineVersion: 2 } }).valid).toBe(false)
+  })
+
+  it.each([
+    ['unknown theme', { sepia: { 'primary.500': '#123456' } }, 'PALETTE_UNSUPPORTED_CONFIGURATION'],
+    ['array theme map', { light: [{ 'primary.500': '#123456' }] }, 'PALETTE_UNSUPPORTED_CONFIGURATION'],
+    ['null theme map', { dark: null }, 'PALETTE_UNSUPPORTED_CONFIGURATION'],
+    ['primitive theme map', { light: 3 }, 'PALETTE_UNSUPPORTED_CONFIGURATION'],
+    ['invalid light color', { light: { 'primary.500': 'orange' } }, 'PALETTE_INVALID_OVERRIDE'],
+    ['invalid dark color', { dark: { 'accent.900': '#12' } }, 'PALETTE_INVALID_OVERRIDE'],
+    ['unsupported role', { light: { 'brand.500': '#123456' } }, 'PALETTE_INVALID_OVERRIDE'],
+    ['unsupported shade', { light: { 'primary.1000': '#123456' } }, 'PALETTE_INVALID_OVERRIDE'],
+    ['unsupported semantic token', { light: { 'semantic.success.500': '#123456' } }, 'PALETTE_INVALID_OVERRIDE'],
+    ['malformed top-level value', [], 'PALETTE_UNSUPPORTED_CONFIGURATION'],
+  ] as const)('rejects malformed V2 theme override structure: %s', (_label, themeOverrides, code) => {
+    const result = validateConfig({ ...frontendConfig, engineVersion: 2, extensions: { colorEngineVersion: 2, themeOverrides } })
+    expect(result.valid).toBe(false)
+    expect(() => parseConfig({ ...frontendConfig, engineVersion: 2, extensions: { colorEngineVersion: 2, themeOverrides } })).toThrow(PaletteEngineError)
+    try {
+      parseConfig({ ...frontendConfig, engineVersion: 2, extensions: { colorEngineVersion: 2, themeOverrides } })
+    } catch (error) {
+      expect(error).toMatchObject({ diagnostic: { code, engineVersion: 2 } })
+    }
+  })
+
+  it('preserves V1 extension compatibility while enforcing strict V2 theme overrides', () => {
+    const { engineVersion: _version, extensions: _extensions, ...legacyBase } = frontendConfig
+    const legacy = { ...legacyBase, extensions: { themeOverrides: { sepia: null } } }
+    expect(validateConfig(legacy).valid).toBe(true)
+    expect(validateConfig({ ...legacy, engineVersion: 2, extensions: { colorEngineVersion: 2, themeOverrides: { sepia: null } } }).valid).toBe(false)
+  })
+
+  it('rejects invalid theme overrides when generation is called without parseConfig', () => {
+    const invalid = {
+      ...frontendConfig,
+      extensions: { colorEngineVersion: 2, themeOverrides: { dark: { 'semantic.error.base': 'not-a-color' } } },
+    }
+    expect(() => generatePalette(invalid as never, 17, 'dark')).toThrow(PaletteEngineError)
+    try {
+      generatePalette(invalid as never, 17, 'dark')
+    } catch (error) {
+      expect(error).toMatchObject({ diagnostic: { code: 'PALETTE_INVALID_OVERRIDE', engineVersion: 2, tokenPath: 'dark.semantic.error.base' } })
+    }
   })
 })

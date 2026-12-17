@@ -109,7 +109,7 @@ export function toPaletteFailureDiagnostic(
 export function configFailureDiagnostic(errors: readonly string[], engineVersion?: 1 | 2): PaletteFailureDiagnostic {
   const joined = errors.join('; ')
   const unsupportedVersion = /engineVersion|colorEngineVersion/.test(joined)
-  const unsupportedConfiguration = /harmonyMode|neutralTint|schemaVersion|unknown config field/.test(joined)
+  const unsupportedConfiguration = /harmonyMode|neutralTint|schemaVersion|unknown config field|themeOverrides/.test(joined)
   const invalidOverride = /invalid override|override [\w.]+ must be a hex|theme override/.test(joined)
   const category: PaletteFailureCategory = unsupportedVersion
     ? 'version-failure'
@@ -127,6 +127,7 @@ export function configFailureDiagnostic(errors: readonly string[], engineVersion
         : 'PALETTE_INVALID_INPUT'
   const field = joined.match(/(?:^|; )([\w.]+) (?:must|is|contains|conflicts|unknown)/)?.[1]
   const tokenPath = joined.match(/invalid override key: ([\w.]+)/)?.[1]
+    ?? joined.match(/theme override (light|dark)\.([\w.]+) (?:must|has)/)?.slice(1).join('.')
   return {
     schemaVersion: 1,
     code,

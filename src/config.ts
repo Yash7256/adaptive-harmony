@@ -19,6 +19,9 @@ const SCALE_ROLES = ['primary', 'secondary', 'accent', 'neutral']
 const LEGACY_ROLES = ['success', 'warning', 'error', 'info', 'surface', 'background', 'text', 'border']
 const SEMANTIC_NAMES = ['success', 'warning', 'error', 'info']
 const SHADES = ['50', '100', '200', '300', '400', '500', '600', '700', '800', '900', '950']
+const V2_THEME_OVERRIDE_PATTERN = new RegExp(
+  `^(?:(?:${SCALE_ROLES.join('|')})\\.(?:base|${SHADES.join('|')})|semantic\\.(?:${SEMANTIC_NAMES.join('|')})\\.base|(?:background|surface)\\.base)$`,
+)
 const OVERRIDE_KEY_PATTERN = new RegExp(
   `^(?:(${[...SCALE_ROLES, ...LEGACY_ROLES].join('|')})\\.(?:base|${SHADES.join('|')})|semantic\\.(?:${SEMANTIC_NAMES.join('|')})\\.base)$`,
 )
@@ -32,6 +35,32 @@ const LOCK_ROLES = new Set([
 export type ConfigValidationResult =
   | { valid: true; config: PaletteConfig; errors: [] }
   | { valid: false; errors: string[] }
+
+/** Validates the V2 materialized theme override extension without discarding bad entries. */
+export function validateV2ThemeOverrides(value: unknown): string[] {
+  if (value === undefined) return []
+  const errors: string[] = []
+  if (!isObject(value)) return ['extensions.themeOverrides must be an object containing light and/or dark objects']
+  for (const theme of Object.keys(value)) {
+    if (theme !== 'light' && theme !== 'dark') {
+      errors.push(`extensions.themeOverrides has unsupported theme: ${theme}`)
+      continue
+    }
+    const tokens = value[theme]
+    if (!isObject(tokens)) {
+      errors.push(`extensions.themeOverrides.${theme} must be an object`)
+      continue
+    }
+    for (const [path, color] of Object.entries(tokens)) {
+      if (!V2_THEME_OVERRIDE_PATTERN.test(path)) {
+        errors.push(`theme override ${theme}.${path} has an unsupported token path`)
+        continue
+      }
+      if (!isHex(color)) errors.push(`theme override ${theme}.${path} must be a hex color`)
+    }
+  }
+  return errors
+}
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -163,6 +192,11 @@ export function validateConfig(value: unknown): ConfigValidationResult {
       (extensionVersion === 1 || extensionVersion === 2) && value['engineVersion'] !== extensionVersion) {
     errors.push('engineVersion conflicts with extensions.colorEngineVersion')
   }
+  // V1 historical configs continue to ignore arbitrary extension payloads.
+  // Validate materialized overrides only when this config explicitly selects V2.
+  if (value['engineVersion'] === 2 || extensionVersion === 2) {
+    errors.push(...validateV2ThemeOverrides(extensions?.['themeOverrides']))
+  }
   if (errors.length > 0) return { valid: false, errors }
 
   const base = baseColors as Record<string, string | null>
@@ -194,6 +228,15 @@ export function validateConfig(value: unknown): ConfigValidationResult {
 
 export function parseConfig(value: unknown): PaletteConfig {
   const result = validateConfig(value)
-  if (!result.valid) throw new PaletteEngineError(configFailureDiagnostic(result.errors))
+  if (!result.valid) {
+    const candidate = isObject(value) ? value : undefined
+    const extension = candidate && isObject(candidate['extensions']) ? candidate['extensions'] : undefined
+    const version = candidate?.['engineVersion'] === 1 || candidate?.['engineVersion'] === 2
+      ? candidate['engineVersion']
+      : extension?.['colorEngineVersion'] === 1 || extension?.['colorEngineVersion'] === 2
+        ? extension['colorEngineVersion']
+        : undefined
+    throw new PaletteEngineError(configFailureDiagnostic(result.errors, version))
+  }
   return result.config
 }

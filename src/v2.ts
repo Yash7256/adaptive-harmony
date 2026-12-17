@@ -6,6 +6,8 @@ import { generateSemanticV2 } from './semantic'
 import { normalizeColor, oklchInfo, p3String, safeColor } from './gamut'
 import type { GeneratedPalette, PaletteConfig, PaletteMode, ScaleRole } from './types'
 import { SEMANTIC_NAMES, SHADES } from './types'
+import { validateV2ThemeOverrides } from './config'
+import { configFailureDiagnostic, PaletteEngineError } from './failures'
 
 const SCALE_OVERRIDE_KEY = /^(?:primary|secondary|accent|neutral)\.(?:base|\d+)$/
 
@@ -14,6 +16,8 @@ function resolveV2Overrides(
   mode: PaletteMode,
 ): { scaleConfig: PaletteConfig; overrides: Record<string, string> } {
   const rawThemeOverrides = config.extensions?.['themeOverrides']
+  const validationErrors = validateV2ThemeOverrides(rawThemeOverrides)
+  if (validationErrors.length) throw new PaletteEngineError(configFailureDiagnostic(validationErrors, 2))
   const modeOverrides =
     rawThemeOverrides && typeof rawThemeOverrides === 'object' && !Array.isArray(rawThemeOverrides)
       ? (rawThemeOverrides as Record<string, unknown>)[mode]
@@ -28,8 +32,13 @@ function resolveV2Overrides(
       // theme shades overwrite the scale rebuilt from that manual base.
       const role = key.split('.')[0]
       if (role && SCALE_OVERRIDE_KEY.test(key) && `${role}.base` in config.overrides) continue
+      // validateV2ThemeOverrides has checked the complete object before this
+      // point; reaching an unnormalizable value indicates an invalid override.
       const normalized = normalizeColor(value)
-      if (normalized) themeMap[key] = normalized
+      if (!normalized) {
+        throw new PaletteEngineError(configFailureDiagnostic([`theme override ${mode}.${key} must be a hex color`], 2))
+      }
+      themeMap[key] = normalized
     }
   }
 
