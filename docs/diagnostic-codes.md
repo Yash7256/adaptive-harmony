@@ -1,12 +1,11 @@
 # Palette diagnostic codes
 
-Diagnostics use schema version `1`. The `code`, `category`, `stage`, and optional token/field context are API contract fields; user interfaces should branch on codes, not message text. Messages and suggested actions are safe for display. Raw exception details belong only in server logs.
+Diagnostics use schema version `1` and carry `engineVersion: 2` identifying the producing engine. The `code`, `category`, `stage`, and optional token/field context are API contract fields; user interfaces should branch on codes, not message text. Messages and suggested actions are safe for display. Raw exception details belong only in server logs.
 
 | Code | Category | Stage | Meaning |
 |---|---|---|---|
 | `PALETTE_INVALID_INPUT` | `invalid-input` | `input-validation` | A required input or field has an invalid value. |
 | `PALETTE_UNSUPPORTED_CONFIGURATION` | `unsupported-configuration` | `input-validation` | A configuration field or option is unsupported. |
-| `PALETTE_UNSUPPORTED_ENGINE_VERSION` | `version-failure` | `input-validation` | The requested engine version is unsupported or conflicting. |
 | `PALETTE_INVALID_OVERRIDE` | `override-failure` | `input-validation` / `override-application` | An override path or value is invalid. |
 | `PALETTE_CONSTRAINT_UNSATISFIED` | `constraint-failure` | `selection` | A hard constraint cannot be satisfied. |
 | `PALETTE_CANDIDATES_REJECTED` | `candidate-failure` | `selection` | All generated candidates failed a hard constraint. |

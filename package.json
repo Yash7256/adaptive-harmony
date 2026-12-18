@@ -1,6 +1,6 @@
 {
   "name": "@dr/color-engine",
-  "version": "2.0.1",
+  "version": "3.0.0",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -13,6 +13,7 @@
   ],
   "scripts": {
     "build": "tsup",
+    "typecheck": "tsc --noEmit",
     "prepare": "npm run build",
     "test": "vitest run --exclude bench/**",
     "benchmark:generation": "vitest run bench/generation.bench.test.ts --reporter=verbose",
@@ -30,6 +31,7 @@
   },
   "devDependencies": {
     "@types/culori": "^4.0.1",
+    "@types/node": "^22.20.8",
     "fast-check": "^4.10.2",
     "tsup": "^9.0.0",
     "typescript": "^6.0.2",

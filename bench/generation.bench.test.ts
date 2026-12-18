@@ -4,7 +4,6 @@ import { generatePalette, type PaletteConfig } from '../src/index'
 
 const config: PaletteConfig = {
   schemaVersion: 1,
-  engineVersion: 2,
   baseColors: { primary: '#ff6a00', secondary: null, accent: null },
   harmonyMode: 'analogous',
   overrides: {},
@@ -35,7 +34,7 @@ describe('palette generation benchmark', () => {
 
     const sorted = [...samples].sort((a, b) => a - b)
     const report = {
-      benchmark: 'palette-generation-v2',
+      benchmark: 'palette-generation',
       runtime: { node: process.version, platform: process.platform, arch: process.arch },
       config,
       warmupIterations,

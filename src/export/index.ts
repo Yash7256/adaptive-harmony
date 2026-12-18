@@ -1,5 +1,5 @@
-import type { EngineExportFormat, GeneratedPalette } from '../types'
-import { PaletteEngineError, toPaletteFailureDiagnostic } from '../failures'
+import type { EngineExportFormat, GeneratedPalette } from '../core/types'
+import { PaletteEngineError, toPaletteFailureDiagnostic } from '../validation/failures'
 import { exportCss } from './css'
 import { exportDtcg } from './dtcg'
 import { exportFigma } from './figma'
@@ -25,6 +25,6 @@ export function exportPalette(palette: GeneratedPalette, format: EngineExportFor
     }
   } catch (error) {
     if (error instanceof PaletteEngineError) throw error
-    throw new PaletteEngineError(toPaletteFailureDiagnostic(error, { stage: 'export', engineVersion: 2, category: 'export-failure' }), error)
+    throw new PaletteEngineError(toPaletteFailureDiagnostic(error, { stage: 'export', category: 'export-failure' }), error)
   }
 }

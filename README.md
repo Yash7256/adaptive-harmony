@@ -1,52 +1,31 @@
 # @dr/color-engine
 
-Craftroom’s client-side color engine. It turns a small config-only payload into a complete palette and provides contrast, conversion, export, and migration helpers.
+Craftroom's client-side color engine. It turns a small config-only payload into a complete palette and provides contrast, color-space conversion, candidate generation, and export helpers.
 
-The backend never receives computed palettes. Engine version is carried through `extensions.colorEngineVersion` so the strict backend config validator stays unchanged.
+The backend never receives computed palettes. Palette config is the only persisted payload; computed colors always derive from it deterministically.
+
+This package has a single generation engine. `GeneratedPalette.engineVersion` is the literal `2` on every generated artifact; it identifies the artifact format and is not a selection input. `PaletteConfig` has no engine-version field. See the [3.0.0 changelog entry](CHANGELOG.md) for migration notes from 2.x.
 
 ---
 
-## Versioning
+## Architecture
 
-| Config state | Engine | Notes |
+| Layer | Modules | Responsibility |
 | --- | --- | --- |
-| No `engineVersion` | v1 | Existing projects keep their exact old output |
-| `engineVersion: 1` | v1 | Explicit legacy project |
-| `engineVersion: 2` | v2 | New projects and upgraded projects |
+| `src/core/` | `types.ts`, `record.ts`, `seed.ts` | Domain types/constants, record guards, seed resolution |
+| `src/color/` | `math.ts`, `gamut.ts`, `color-space.ts`, `format.ts` | Hue/clamp math, gamut fitting, parsing/conversion, value formatting |
+| `src/accessibility/` | `contrast.ts`, `diagnostics.ts` | WCAG/APCA contrast, pair diagnostics, semantic distinction, color-vision simulation |
+| `src/palette/` | `harmony.ts`, `semantic.ts`, `neutral.ts`, `dark.ts`, `scale.ts`, `generate.ts`, `mutations.ts`, `random.ts` | Role derivation, shade scales, canonical palette generation, overrides/locks, random configs |
+| `src/generation/` | `types.ts`, `context.ts`, `constraints.ts`, `scoring.ts`, `candidates.ts`, `metadata.ts` | Industry/use-case context, hard constraints, candidate scoring/ranking, candidate generation/selection, reproducible metadata |
+| `src/validation/` | `config.ts`, `failures.ts` | Persisted-config validation and structured failure diagnostics |
+| `src/export/` | `tokens.ts`, `css.ts`, `tailwind.ts`, `dtcg.ts`, `figma.ts` | Token generation and CSS/Tailwind/DTCG/Figma exporters |
+| `src/index.ts` | — | Controlled public API only |
 
-`generatePalette(config, seed = 0, mode = 'light')` dispatches automatically. `generatePaletteV1()` and `generatePaletteV2()` are available for explicit previews and migration diffs.
-
-Use `upgradeToV2()` in the palette store to opt a legacy project into v2. The builder shows a before/after token diff before confirmation.
-
----
-
-## Modules
-
-| File | Responsibility |
-| --- | --- |
-| `types.ts` | Public config, palette, contrast, and export types |
-| `gamut.ts` | Parsing, OKLCH helpers, sRGB/P3 gamut checks, ΔE |
-| `scale.ts` | Scale lightness targets, contrast solving, monotonicity, anchor, text colors |
-| `harmony.ts` | Harmony hue shifts and perceptual role separation |
-| `semantic.ts` | Semantic hues, primary nudges, protan/deutan checks |
-| `neutral.ts` | Neutral base derivation with a `0.012–0.02` chroma floor |
-| `contrast.ts` | `wcagRatio()`, `apca()`, `solveLightness()` |
-| `diagnostics.ts` | Typed WCAG pair checks, semantic separation, and color-vision simulation |
-| `dark.ts` | Dark-mode lightness map and surfaces |
-| `v1.ts` | Frozen v1 implementation |
-| `v2.ts` | v2 palette assembly |
-| `palette.ts` | Version dispatch |
-| `mutations.ts` | Overrides, locks, regeneration |
-| `intelligence.ts` | Context-aware V2 candidate generation, evaluation, ranking, explanations, and reproducible generation metadata |
-| `format.ts` | HEX/RGB/HSL/OKLCH/HSV formatting |
-| `export/` | CSS, Tailwind v4, DTCG, and Figma exporters |
-| `index.ts` | Public API only |
-
-`color-enginev1.md` documents the frozen v1 behavior, constants, and limitations.
+Dependencies flow one way between layers (core → color → accessibility → palette → generation), with validation as a leaf-side dependency of palette/generation and export depending on validation failures. There are no circular dependencies. Internal helpers that are not part of the public API are not re-exported from `src/index.ts`. Full details: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
-## v2 behavior
+## Generation behavior
 
 - **Gamut-aware chroma:** hue and lightness are held while chroma is reduced to fit sRGB; no end-stage channel clamping.
 - **Achromatic safety:** grays get a usable fallback hue instead of `NaN`.
@@ -64,7 +43,7 @@ Use `upgradeToV2()` in the palette store to opt a legacy project into v2. The bu
 - **Color-vision simulation:** `simulateColorVision()` applies the full-severity Machado, Oliveira & Fernandes matrices to linear-light sRGB and encodes the result back to sRGB. The simulation is diagnostic only and does not replace canonical palette colors. Reference: [Machado et al. (2009)](https://profs.ic.uff.br/~laffernandes/content/publications/journal/2009_tvcg_15%286%29/machado_oliveira_fernandes-tvcg-15%286%29-2009-corrected.pdf).
 - **Color spaces:** `convertColorSpace()` requires explicit source and destination identities (`srgb`, `display-p3`, or `oklch`). P3 output is converted directly from OKLCH without passing through sRGB; conversion to sRGB uses the engine's deterministic chroma fitting. `isInGamut()` and `isInP3Gamut()` test the destinations separately. CSS export retains sRGB fallback values and uses P3-specific values inside the Display P3 feature query.
 
-V2 hue offsets in degrees (secondary / accent):
+Harmony hue offsets in degrees (secondary / accent):
 
 | Harmony | Offsets |
 | --- | --- |
@@ -93,7 +72,7 @@ exportPalette(palette, 'figma')       // Figma variables JSON
 
 ## Context-aware candidate generation
 
-`generateIntelligentPalette(config, request)` is an additive V2 workflow. It requires a config that resolves explicitly to V2; the existing `generatePalette()` dispatch, V1 output, and export/MCP seed behavior are unchanged.
+`generateIntelligentPalette(config, request)` generates, evaluates, ranks, and materializes a deterministic candidate set from any valid config.
 
 ```ts
 const result = generateIntelligentPalette(config, {
@@ -107,7 +86,7 @@ const result = generateIntelligentPalette(config, {
 if (result.status === 'selected') {
   result.selectedCandidate     // generated candidate and pre-edit evaluation
   result.candidateEvaluation   // explicit candidate-stage evaluation (`stage: 'candidate'`)
-  result.finalConfig           // saved V2 config with materialized light/dark themeOverrides and preserved manual overrides
+  result.finalConfig           // saved config with materialized light/dark themeOverrides and preserved manual overrides
   result.finalPalette          // selected palette after validated global overrides (`generatePalette(finalConfig, 0, mode)`)
   result.finalEvaluation       // post-override evaluation (`stage: 'post-overrides'`)
   result.finalConstraintStatus // 'passed' | 'failed' | 'unverified'
@@ -124,7 +103,7 @@ if (result.status === 'selected') {
 - Explanations list all four measured score contributions and trade-offs actually present in competing candidates. They are deterministic and do not use an LLM.
 - Existing `PaletteConfig.overrides` are omitted while candidates are evaluated, then preserved untouched on `finalConfig.overrides`. Generated light and dark candidate colors are materialized into `finalConfig.extensions.themeOverrides` (while preserving `{role}.base` compatibility and manual edits), so `generatePalette(finalConfig, 0, mode)` and backend MCP/export consumers reproduce the final light and dark palettes without needing a candidate seed.
 - Candidate eligibility (`candidateEvaluation` / `status`) and post-override validity (`finalEvaluation` / `finalConstraintStatus`) are kept distinct. If manual overrides cause the final palette to fail a constraint or contain unverified contrast for a contrast constraint, `finalConstraintStatus` is `'failed'` or `'unverified'` and `finalEvaluation.constraintFailures` reports the diagnostics while manual overrides remain untouched.
-- `finalConfig` contains no candidate seed; `GenerationMetadata` records base/candidate seeds, candidate count, context, mode, V2 engine version, scoring version/weights, and a normalized config fingerprint. `reproduceIntelligentGeneration()` selects the scoring strategy and weights recorded in `metadata` rather than silently substituting the latest scoring version, and rejects unsupported scoring versions with a `TypeError`.
+- `finalConfig` contains no candidate seed; `GenerationMetadata` records base/candidate seeds, candidate count, context, mode, engine artifact version, scoring version/weights, and a normalized config fingerprint. `reproduceIntelligentGeneration()` selects the scoring strategy and weights recorded in `metadata` rather than silently substituting the latest scoring version, and rejects unsupported scoring versions with a `TypeError`.
 
 Run `npm run benchmark:intelligence` to record average, median, and p95 selection times for the default and maximum candidate counts. The benchmark records measurements without an arbitrary timing gate.
 
@@ -132,17 +111,18 @@ Run `npm run benchmark:intelligence` to record average, median, and p95 selectio
 
 ## Tests
 
-- `v1.golden.json`: 50 frozen v1 palettes.
-- `v2.hue-strip.golden.json`: 360-hue v2 primary scales.
-- `colorEngine.v2.test.ts`: fast-check properties for gamut, monotonicity, contrast, determinism, edge inputs, dark mode, APCA, and `<10 ms` average generation.
-- `v1-parity.test.ts`: verifies the frozen v1 module matches the original algorithm across colors, seeds, harmonies, and tints.
+- `src/palette/hue-strip.golden.json`: 360-hue primary scales, regenerated only through reviewed golden updates.
+- `fixtures/production-assurance.golden.json`: canonical token contract across harmonies, themes, seeds, overrides, and intelligent materialization. Regenerate with `UPDATE_PRODUCTION_ASSURANCE_GOLDEN=1 npm test` (see `src/production-assurance.golden.test.ts`) after reviewing token diffs.
+- `src/palette/generate.test.ts`: fast-check properties for gamut, monotonicity, contrast, determinism, edge inputs, dark mode, and APCA.
+- `src/production-assurance.property.test.ts`: property-based coverage for parsing, gamut boundaries, themes, overrides, exports, and diagnostics.
 
 Run all checks from the repo root:
 
 ```bash
 npm install
+npm run typecheck
 npm test
 npm run build
 ```
 
-The package emits ESM and TypeScript declarations in `dist/`. The frontend and backend consume the same versioned package; palette generation remains deterministic and config-only.
+The package emits ESM and TypeScript declarations in `dist/`. Palette generation remains deterministic and config-only; the backend stores config JSON and never receives computed palettes.

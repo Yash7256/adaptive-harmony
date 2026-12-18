@@ -1,5 +1,5 @@
-import type { GeneratedPalette } from '../types'
-import { SCALE_ROLES, SEMANTIC_NAMES, SHADES } from '../types'
+import type { GeneratedPalette } from '../core/types'
+import { SCALE_ROLES, SEMANTIC_NAMES, SHADES } from '../core/types'
 
 export interface ColorToken {
   name: string

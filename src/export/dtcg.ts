@@ -1,5 +1,5 @@
-import { oklchString } from '../gamut'
-import type { GeneratedPalette } from '../types'
+import { oklchString } from '../color/color-space'
+import type { GeneratedPalette } from '../core/types'
 import { paletteTokens } from './tokens'
 
 export interface DtcgDocument {

@@ -4,7 +4,6 @@ import { generateIntelligentPalette, type PaletteConfig } from '../src/index'
 
 const config: PaletteConfig = {
   schemaVersion: 1,
-  engineVersion: 2,
   baseColors: { primary: '#1769aa', secondary: null, accent: null },
   harmonyMode: 'analogous',
   overrides: {},

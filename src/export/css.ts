@@ -1,5 +1,5 @@
-import { oklchString, p3String } from '../gamut'
-import type { GeneratedPalette } from '../types'
+import { oklchString, p3String } from '../color/color-space'
+import type { GeneratedPalette } from '../core/types'
 import { paletteTokens } from './tokens'
 
 function block(selector: string, declarations: string[]): string[] {

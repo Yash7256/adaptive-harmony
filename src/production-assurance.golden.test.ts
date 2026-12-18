@@ -26,10 +26,9 @@ type FixtureCase = {
   expected: Record<'light' | 'dark', Record<string, string>>
 }
 
-function configFor(engineVersion: 1 | 2, harmonyMode: HarmonyMode, overrides: Record<string, string> = {}): PaletteConfig {
+function configFor(harmonyMode: HarmonyMode, overrides: Record<string, string> = {}): PaletteConfig {
   return {
     schemaVersion: 1,
-    ...(engineVersion === 1 ? {} : { engineVersion }),
     baseColors: { primary: '#f97316', secondary: null, accent: null },
     harmonyMode,
     overrides,
@@ -54,25 +53,23 @@ function canonicalTokens(config: PaletteConfig, seed: number, mode: 'light' | 'd
 
 function createCases(): FixtureCase[] {
   const cases: FixtureCase[] = []
-  for (const engineVersion of [1, 2] as const) {
-    for (const harmonyMode of modes) {
-      const config = configFor(engineVersion, harmonyMode)
-      cases.push({
-        id: `${harmonyMode}-v${engineVersion}-default-seed`,
-        config,
-        seed: 0,
-        expected: {
-          light: canonicalTokens(config, 0, 'light'),
-          dark: canonicalTokens(config, 0, 'dark'),
-        },
-      })
-    }
+  for (const harmonyMode of modes) {
+    const config = configFor(harmonyMode)
+    cases.push({
+      id: `${harmonyMode}-default-seed`,
+      config,
+      seed: 0,
+      expected: {
+        light: canonicalTokens(config, 0, 'light'),
+        dark: canonicalTokens(config, 0, 'dark'),
+      },
+    })
   }
 
   for (const harmonyMode of modes) {
-    const config = configFor(2, harmonyMode)
+    const config = configFor(harmonyMode)
     cases.push({
-      id: `${harmonyMode}-v2-seed-7`,
+      id: `${harmonyMode}-seed-7`,
       config,
       seed: 7,
       expected: {
@@ -83,13 +80,12 @@ function createCases(): FixtureCase[] {
   }
 
   const overrideConfig: PaletteConfig = {
-    ...configFor(2, 'triadic', {
+    ...configFor('triadic', {
       'primary.600': '#c2410c',
       'semantic.success.base': '#16803c',
       'background.base': '#fffaf5',
     }),
     extensions: {
-      colorEngineVersion: 2,
       industry: 'technology',
       useCase: 'saas-dashboard',
       themeOverrides: {
@@ -98,7 +94,7 @@ function createCases(): FixtureCase[] {
     },
   }
   cases.push({
-    id: 'triadic-v2-manual-overrides-and-context',
+    id: 'triadic-manual-overrides-and-context',
     config: overrideConfig,
     seed: 0,
     context: { industry: 'technology', useCase: 'saas-dashboard' },
@@ -108,7 +104,7 @@ function createCases(): FixtureCase[] {
     },
   })
 
-  const intelligentConfig = configFor(2, 'analogous', { 'semantic.success.base': '#16803c' })
+  const intelligentConfig = configFor('analogous', { 'semantic.success.base': '#16803c' })
   const intelligent = generateIntelligentPalette(intelligentConfig, {
     seed: 41,
     candidateCount: 5,
@@ -121,7 +117,7 @@ function createCases(): FixtureCase[] {
   })
   if (intelligent.status !== 'selected') throw new Error('Golden intelligent-generation case must select a candidate')
   cases.push({
-    id: 'v2-intelligent-selected-materialized',
+    id: 'intelligent-selected-materialized',
     config: intelligentConfig,
     materializedConfig: intelligent.finalConfig,
     seed: 41,
@@ -133,8 +129,8 @@ function createCases(): FixtureCase[] {
       id,
       seed,
       expected: {
-        light: canonicalTokens(configFor(2, 'analogous', { 'semantic.success.base': '#16803c' }), seed, 'light'),
-        dark: canonicalTokens(configFor(2, 'analogous', { 'semantic.success.base': '#16803c' }), seed, 'dark'),
+        light: canonicalTokens(configFor('analogous', { 'semantic.success.base': '#16803c' }), seed, 'light'),
+        dark: canonicalTokens(configFor('analogous', { 'semantic.success.base': '#16803c' }), seed, 'dark'),
       },
     })),
     expected: {
@@ -153,11 +149,11 @@ describe('production assurance golden contract', () => {
     writeFileSync(fixturePath, `${JSON.stringify(fixture, null, 2)}\n`)
   })
 
-  it('keeps all engine versions, harmonies, themes, seeds and overrides stable', () => {
+  it('keeps all harmonies, themes, seeds and overrides stable', () => {
     const fixture = JSON.parse(readFileSync(fixturePath, 'utf8')) as { schemaVersion: number; tokenContract: string; cases: FixtureCase[] }
     expect(fixture.schemaVersion).toBe(1)
-    expect(fixture.cases.length).toBe(20)
-    expect(fixture.cases.map(({ id }) => id)).toContain('v2-intelligent-selected-materialized')
+    expect(fixture.cases.length).toBe(14)
+    expect(fixture.cases.map(({ id }) => id)).toContain('intelligent-selected-materialized')
     for (const scenario of fixture.cases) {
       for (const mode of ['light', 'dark'] as const) {
         expect(
@@ -188,7 +184,8 @@ describe('production assurance golden contract', () => {
           expect(canonicalTokens(scenario.config, candidate.seed, 'light')).toEqual(expected?.expected.light)
           expect(canonicalTokens(scenario.config, candidate.seed, 'dark')).toEqual(expected?.expected.dark)
         }
-        expect(scenario.materializedConfig?.extensions?.colorEngineVersion).toBe(2)
+        expect(scenario.materializedConfig?.extensions?.themeOverrides).toBeDefined()
+        expect(scenario.materializedConfig && 'engineVersion' in scenario.materializedConfig).toBe(false)
       }
     }
   })

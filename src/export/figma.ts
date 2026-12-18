@@ -1,4 +1,4 @@
-import type { GeneratedPalette } from '../types'
+import type { GeneratedPalette } from '../core/types'
 import { paletteTokens } from './tokens'
 
 export interface FigmaVariable {

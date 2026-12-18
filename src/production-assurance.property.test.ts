@@ -46,19 +46,15 @@ function configFor(input: {
 }): PaletteConfig {
   return {
     schemaVersion: 1,
-    engineVersion: 2,
     baseColors: { primary: input.primary, secondary: null, accent: null },
     harmonyMode: input.harmony,
     overrides: input.overrides ?? {},
     locks: [],
     themeModes: { light: true, dark: true },
     neutralTint: 'warm',
-    extensions: {
-      colorEngineVersion: 2,
-      ...(input.lightOverrides || input.darkOverrides
-        ? { themeOverrides: { light: input.lightOverrides ?? {}, dark: input.darkOverrides ?? {} } }
-        : {}),
-    },
+    ...(input.lightOverrides || input.darkOverrides
+      ? { extensions: { themeOverrides: { light: input.lightOverrides ?? {}, dark: input.darkOverrides ?? {} } } }
+      : {}),
   }
 }
 
@@ -245,7 +241,7 @@ describe('production assurance property coverage', () => {
   it('turns generated malformed theme overrides into stable diagnostics', () => {
     fc.assert(fc.property(fc.constantFrom('nope', '#12', 'rgb(0,0,0)'), fc.constantFrom('light', 'dark'), (badColor, theme) => {
       const raw = configFor({ primary: '#3a71c1', harmony: 'analogous' })
-      raw.extensions = { colorEngineVersion: 2, themeOverrides: { [theme]: { 'primary.500': badColor } } }
+      raw.extensions = { themeOverrides: { [theme]: { 'primary.500': badColor } } }
       expect(() => parseConfig(raw)).toThrow(PaletteEngineError)
       try {
         parseConfig(raw)
@@ -275,14 +271,13 @@ describe('production assurance property coverage', () => {
         code: 'PALETTE_CANDIDATES_REJECTED',
         category: 'candidate-failure',
         stage: 'selection',
-        engineVersion: 2,
         candidateCount: 2,
         verificationState: 'verified',
         constraint: { name: 'minimumTextContrast', required: 21 },
       })
       expect(result.diagnostic.constraint?.actual).toEqual(expect.any(Number))
       expect(result.candidates.every(({ evaluation }) => !evaluation.passedConstraints)).toBe(true)
-      expect(result.candidates.flatMap(({ evaluation }) => evaluation.diagnostics).some(({ diagnostic }) => diagnostic.kind === 'contrast' && diagnostic.diagnostic.status === 'invalid')).toBe(false)
+      expect(result.candidates.flatMap(({ evaluation }) => evaluation.diagnostics).some(({ kind, diagnostic }) => kind === 'contrast' && diagnostic.status === 'invalid')).toBe(false)
     }), { seed: PROPERTY_SEED + 4, numRuns: 60, verbose: 2 })
   })
 })
