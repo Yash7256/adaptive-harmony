@@ -1,6 +1,6 @@
-# @dr/color-engine
+# Adaptive Harmony
 
-Craftroom's client-side color engine. It turns a small config-only payload into a complete palette and provides contrast, color-space conversion, candidate generation, and export helpers.
+`@dr/adaptive-harmony` — Craftroom's client-side palette engine. It turns a small config-only payload into a complete palette and provides contrast, color-space conversion, candidate generation, and export helpers.
 
 The backend never receives computed palettes. Palette config is the only persisted payload; computed colors always derive from it deterministically.
 

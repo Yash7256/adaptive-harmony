@@ -1,6 +1,6 @@
 # Architecture
 
-`@dr/color-engine` converts a serializable `PaletteConfig` into a complete, deterministic palette and provides the surrounding accessibility, candidate-generation, and export tooling. There is one generation engine; generated artifacts carry `engineVersion: 2` as an artifact-format identifier.
+Adaptive Harmony (`@dr/adaptive-harmony`) converts a serializable `PaletteConfig` into a complete, deterministic palette and provides the surrounding accessibility, candidate-generation, and export tooling. There is one generation engine; generated artifacts carry `engineVersion: 2` as an artifact-format identifier.
 
 ## Layers
 

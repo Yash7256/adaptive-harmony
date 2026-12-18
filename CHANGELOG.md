@@ -4,9 +4,13 @@
 
 Breaking release: the engine now has a single canonical implementation. The former v2 algorithm is the only generation path, and former v2 palettes are unchanged (verified byte-for-byte against the production-assurance golden tokens and the 360-hue strip).
 
+### Renamed
+
+- The package is now **Adaptive Harmony**, published as `@dr/adaptive-harmony` (previously `@dr/color-engine`, renamed before first publish — no functional changes; update import specifiers accordingly). DTCG export descriptions now read "Adaptive Harmony palette"; the `com.craftroom.oklch` extension key is unchanged.
+
 ### Removed
 
-- V1 generation engine (`generatePaletteV1`, `deriveBasesV1`, `fromOklchValuesV1`, `toOklchValuesV1`, `formatColorValueV1`), its 50-snapshot golden fixture and parity test, and `color-enginev1.md` / `PHASE3_IMPLEMENTATION_CHECKLIST.md`.
+- V1 generation engine (`generatePaletteV1`, `deriveBasesV1`, `fromOklchValuesV1`, `toOklchValuesV1`, `formatColorValueV1`), its 50-snapshot golden fixture and parity test, and the frozen v1 reference document / phase checklist.
 - Engine-version selection: `resolveEngineVersion`, `usesV2`, the `EngineVersion` type, `PaletteConfig.engineVersion`, and interpretation/stamping of `extensions.colorEngineVersion`. There is no version dispatch and no compatibility fallback; a config without a version field now generates with the canonical engine.
 - Version-suffixed and duplicate exports (renamed canonical names in parentheses): `generatePaletteV2` (`generatePalette`), `deriveBasesV2` (`deriveBases`), `generateSemanticV2` (`generateSemantic`), `deriveNeutralV2` (`deriveNeutral`), `validateV2ThemeOverrides` (`validateThemeOverrides`).
 - Duplicate aliases: `generateDarkPalette` (use `generatePalette(config, seed, 'dark')`), `contrastRatio` (use `contrastValue`), `fromOklchValues`/`toOklchValues` (use `hexFromOklch`/`oklchInfo`), and the barrel export of `clamp`.

@@ -41,7 +41,7 @@ function configFor(primary: string): PaletteConfig {
   }
 }
 
-describe('Color engine properties', () => {
+describe('Adaptive Harmony properties', () => {
   it('preserves wider-than-sRGB OKLCH chroma in Display P3', () => {
     const lightness = 0.62
     const hue = 145

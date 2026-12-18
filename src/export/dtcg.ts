@@ -9,7 +9,7 @@ export interface DtcgDocument {
 
 export function exportDtcg(palette: GeneratedPalette): DtcgDocument {
   const tokenDocument: DtcgDocument = {
-    $description: `Craftroom color palette · engine v${palette.engineVersion} · ${palette.meta.mode}`,
+    $description: `Adaptive Harmony palette · engine v${palette.engineVersion} · ${palette.meta.mode}`,
   }
 
   for (const token of paletteTokens(palette)) {
